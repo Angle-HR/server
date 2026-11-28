@@ -188,6 +188,8 @@ type OfferStore interface {
 	OfferEvents(ctx context.Context, tenantID, jobID, appID, id string) ([]OfferEvent, error)
 
 	OfferByToken(ctx context.Context, tenantID, tokenHash string) (*OfferRef, error)
+	// TenantByOfferToken finds the company an offer link belongs to from the hash of its secret.
+	TenantByOfferToken(ctx context.Context, tokenHash string) (string, error)
 	// ViewOffer returns what the candidate sees and records the first view and every one in the audit trail.
 	ViewOffer(ctx context.Context, tenantID, tokenHash string, m Meta, now time.Time) (*PublicOffer, error)
 	// SignOffer records the signature and, in the same transaction, hires the candidate.
@@ -229,17 +231,20 @@ func (s *Service) offers() (OfferStore, error) {
 
 // ---- tokens and hashing ----
 
-var tokenRe = regexp.MustCompile(`^([a-z]{2,8})\.([0-9a-f-]{36})\.([A-Za-z0-9_-]{43})$`)
+var (
+	tokenRe       = regexp.MustCompile(`^([a-z]{2,8})\.([A-Za-z0-9_-]{43})$`)
+	legacyTokenRe = regexp.MustCompile(`^([a-z]{2,8})\.([0-9a-f-]{36})\.([A-Za-z0-9_-]{43})$`)
+)
 
-// NewOfferToken makes a link token: the region and company (so the public link finds its database without a
-// lookup) and a 256 bit secret. Only the hash of the secret is ever stored.
-func NewOfferToken(region, tenantID string) (token, secretHash string, err error) {
+// NewOfferToken makes a link token: the region (so the public link finds its database) and a 256 bit secret. The
+// company is not in the link: it is found from the hash of the secret. Only that hash is ever stored.
+func NewOfferToken(region string) (token, secretHash string, err error) {
 	var b [32]byte
 	if _, err = rand.Read(b[:]); err != nil {
 		return "", "", fmt.Errorf("applications: offer token: %w", err)
 	}
 	secret := base64.RawURLEncoding.EncodeToString(b[:])
-	return region + "." + tenantID + "." + secret, HashSecret(secret), nil
+	return region + "." + secret, HashSecret(secret), nil
 }
 
 // HashSecret is the SHA-256 of a token's secret, in hex.
@@ -248,13 +253,16 @@ func HashSecret(secret string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// ParseOfferToken splits a link token. ok is false for anything that is not shaped like one.
+// ParseOfferToken splits a link token. tenantID is empty for a token without the company in it, which is found from
+// the hash (Service.OfferTenant); links sent before that carried it. ok is false for anything not shaped like a token.
 func ParseOfferToken(token string) (region, tenantID, secretHash string, ok bool) {
-	m := tokenRe.FindStringSubmatch(token)
-	if m == nil || !formschema.IsUUID(m[2]) {
-		return "", "", "", false
+	if m := tokenRe.FindStringSubmatch(token); m != nil {
+		return m[1], "", HashSecret(m[2]), true
 	}
-	return m[1], m[2], HashSecret(m[3]), true
+	if m := legacyTokenRe.FindStringSubmatch(token); m != nil && formschema.IsUUID(m[2]) {
+		return m[1], m[2], HashSecret(m[3]), true
+	}
+	return "", "", "", false
 }
 
 // OfferDocHash is the SHA-256 of the terms of an offer. A signature is over this hash.
@@ -599,7 +607,7 @@ func (s *Service) sendOffer(ctx context.Context, c Caller, os OfferStore, st *Ch
 	}
 	now := s.now().UTC()
 	exp := now.AddDate(0, 0, days)
-	token, hash, err := NewOfferToken(c.Region, c.OrgID)
+	token, hash, err := NewOfferToken(c.Region)
 	if err != nil {
 		return nil, err
 	}
@@ -729,7 +737,26 @@ func (s *Service) ViewOffer(ctx context.Context, tenantID, tokenHash string, m M
 	if err != nil {
 		return nil, err
 	}
-	return os.ViewOffer(ctx, tenantID, tokenHash, m, s.now().UTC())
+	p, err := os.ViewOffer(ctx, tenantID, tokenHash, m, s.now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	// The company and the job belong on the page in every state, an expired or closed offer included.
+	if ref, rerr := os.OfferByToken(ctx, tenantID, tokenHash); rerr == nil && s.Jobs != nil {
+		if j, jerr := s.Jobs.JobSummary(ctx, tenantID, ref.JobID); jerr == nil {
+			p.Company, p.JobTitle = j.Company, j.Title
+		}
+	}
+	return p, nil
+}
+
+// OfferTenant is the company of an offer link that does not carry it. An unknown link is ErrNotFound.
+func (s *Service) OfferTenant(ctx context.Context, tokenHash string) (string, error) {
+	os, err := s.offers()
+	if err != nil {
+		return "", err
+	}
+	return os.TenantByOfferToken(ctx, tokenHash)
 }
 
 // SignOffer records the candidate's signature. Signing hires them: the application moves to Hired in the same
@@ -754,6 +781,10 @@ func (s *Service) SignOffer(ctx context.Context, tenantID, tokenHash, fullName s
 	st, err := s.Store.LoadChange(ctx, tenantID, ref.JobID, ref.AppID)
 	if err != nil {
 		return nil, err
+	}
+	// The signature must be the candidate's own name, as the offer shows it.
+	if !strings.EqualFold(name, strings.Join(strings.Fields(st.Name), " ")) {
+		return nil, invalid("full_name", "type your name as it appears on the offer: "+st.Name)
 	}
 	j, err := s.Jobs.JobSummary(ctx, tenantID, ref.JobID)
 	if err != nil {

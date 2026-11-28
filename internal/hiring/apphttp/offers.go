@@ -420,6 +420,12 @@ func (h *Handler) offerScope(w http.ResponseWriter, r *http.Request) (svc *appli
 		response.Error(w, r, apperror.New(apperror.CodeNotFound, "this link is not valid"))
 		return nil, "", "", false
 	}
+	if tenant == "" {
+		if tenant, err = svc.OfferTenant(r.Context(), hash); err != nil {
+			response.Error(w, r, apperror.New(apperror.CodeNotFound, "this link is not valid"))
+			return nil, "", "", false
+		}
+	}
 	return svc, tenant, hash, true
 }
 

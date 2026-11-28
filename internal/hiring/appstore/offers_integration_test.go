@@ -115,7 +115,7 @@ func TestOffersIntegration(t *testing.T) {
 	// send: token, message with the secret, status
 	offer.DocHash = applications.OfferDocHash(offer.Title, offer.Body, offer.Compensation, offer.StartDate)
 	offer.ExpiresAt = &exp
-	token, hash, _ := applications.NewOfferToken("uk", co1)
+	token, hash, _ := applications.NewOfferToken("uk")
 	msg := &applications.NewMessage{JobID: job, AppID: ada, SenderID: o1, Subject: "Offer", Body: "link {{offer_link}}", Secret: token, Status: applications.MsgQueued, ScheduledAt: now}
 	if err := st.SendOffer(ctx, co1, o1, offer, hash, msg, now); err != nil {
 		t.Fatal(err)
@@ -194,7 +194,7 @@ func TestOffersIntegration(t *testing.T) {
 	o.DocHash = applications.OfferDocHash(o.Title, o.Body, o.Compensation, o.StartDate)
 	short := now.Add(time.Hour)
 	o.ExpiresAt = &short
-	tok2, h2, _ := applications.NewOfferToken("uk", co1)
+	tok2, h2, _ := applications.NewOfferToken("uk")
 	if err = st.SendOffer(ctx, co1, o1, o, h2, &applications.NewMessage{JobID: job, AppID: bob, Subject: "S", Body: "b {{offer_link}}", Secret: tok2, Status: applications.MsgQueued, ScheduledAt: now}, now); err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestOffersIntegration(t *testing.T) {
 	o4 := mkOffer(bob, "Third try")
 	o4.DocHash = applications.OfferDocHash(o4.Title, o4.Body, o4.Compensation, o4.StartDate)
 	o4.ExpiresAt = &exp
-	tok4, h4, _ := applications.NewOfferToken("uk", co1)
+	tok4, h4, _ := applications.NewOfferToken("uk")
 	if err = st.SendOffer(ctx, co1, o1, o4, h4, &applications.NewMessage{JobID: job, AppID: bob, Subject: "S", Body: "b {{offer_link}}", Secret: tok4, Status: applications.MsgQueued, ScheduledAt: now}, now); err != nil {
 		t.Fatal(err)
 	}

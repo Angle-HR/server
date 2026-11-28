@@ -297,6 +297,9 @@ WHERE x.id = old.id AND x.status IN ('draft', 'sent', 'viewed') RETURNING old.st
 		if err != nil {
 			return fmt.Errorf("appstore: send offer: %w", mapPgError(err))
 		}
+		if _, err = tx.Exec(ctx, `INSERT INTO hiring.app_offer_links (token_hash, tenant_id) VALUES ($1, $2::uuid) ON CONFLICT (token_hash) DO NOTHING`, tokenHash, tenantID); err != nil {
+			return fmt.Errorf("appstore: index offer link: %w", mapPgError(err))
+		}
 		if err = insertOfferEvent(ctx, tx, tenantID, o.ID, o.ApplicationID, actorID, applications.OfferEvSent, applications.Meta{},
 			map[string]any{"expires_at": o.ExpiresAt, "doc_hash": o.DocHash, "resent": was != "draft"}); err != nil {
 			return err
@@ -362,6 +365,20 @@ WHERE tenant_id = $1::uuid AND offer_id = $2::uuid AND application_id = $3::uuid
 }
 
 // ---- the candidate's side ----
+
+// TenantByOfferToken implements applications.OfferStore. The index holds no more than the hash of a secret and the
+// company it belongs to, so it is read without a company in scope.
+func (s *Store) TenantByOfferToken(ctx context.Context, tokenHash string) (string, error) {
+	var tenant string
+	err := s.DB.QueryRow(ctx, `SELECT tenant_id::text FROM hiring.app_offer_links WHERE token_hash = $1 AND $1 <> ''`, tokenHash).Scan(&tenant)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("appstore: find offer link: %w", err)
+	}
+	return tenant, nil
+}
 
 // OfferByToken implements applications.OfferStore. An unknown or revoked token is ErrNotFound.
 func (s *Store) OfferByToken(ctx context.Context, tenantID, tokenHash string) (*applications.OfferRef, error) {

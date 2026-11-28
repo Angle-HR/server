@@ -8,23 +8,40 @@ import (
 )
 
 func TestOfferToken(t *testing.T) {
-	tenant := "11111111-2222-3333-4444-555555555555"
-	tok, hash, err := NewOfferToken("uk", tenant)
+	tok, hash, err := NewOfferToken("uk")
 	if err != nil {
 		t.Fatal(err)
 	}
 	reg, ten, h, ok := ParseOfferToken(tok)
-	if !ok || reg != "uk" || ten != tenant || h != hash {
+	if !ok || reg != "uk" || ten != "" || h != hash {
 		t.Fatalf("parse = %q %q %q %v", reg, ten, h, ok)
+	}
+	if strings.Count(tok, ".") != 1 || strings.Contains(tok, "-") && len(tok) > 46 {
+		t.Fatalf("the link carries more than a region and a secret: %q", tok)
 	}
 	if strings.Contains(hash, tok[strings.LastIndex(tok, ".")+1:]) {
 		t.Fatal("the hash contains the secret")
 	}
-	tok2, _, _ := NewOfferToken("uk", tenant)
+	tok2, _, _ := NewOfferToken("uk")
 	if tok == tok2 {
 		t.Fatal("tokens repeat")
 	}
-	for _, bad := range []string{"", "uk", "uk.x.y", "uk." + tenant + ".short", "UK." + tenant + "." + strings.Repeat("a", 43), "uk.not-a-uuid-not-a-uuid-not-a-uuid-1234." + strings.Repeat("a", 43), tok + "x", "../" + tok} {
+	for _, bad := range []string{"", "uk", "uk.x", "uk.short", "UK." + strings.Repeat("a", 43), tok + "x", "../" + tok, "uk.x.y"} {
+		if _, _, _, ok := ParseOfferToken(bad); ok {
+			t.Errorf("%q parsed", bad)
+		}
+	}
+}
+
+// Links sent before the company left the token still open.
+func TestLegacyOfferToken(t *testing.T) {
+	tenant := "11111111-2222-3333-4444-555555555555"
+	secret := strings.Repeat("a", 43)
+	reg, ten, h, ok := ParseOfferToken("uk." + tenant + "." + secret)
+	if !ok || reg != "uk" || ten != tenant || h != HashSecret(secret) {
+		t.Fatalf("parse = %q %q %q %v", reg, ten, h, ok)
+	}
+	for _, bad := range []string{"uk." + tenant + ".short", "UK." + tenant + "." + secret, "uk.not-a-uuid-not-a-uuid-not-a-uuid-1234." + secret} {
 		if _, _, _, ok := ParseOfferToken(bad); ok {
 			t.Errorf("%q parsed", bad)
 		}

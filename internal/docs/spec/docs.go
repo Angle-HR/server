@@ -643,6 +643,75 @@ const docTemplate = `{
                 }
             }
         },
+        "/admin/companies": {
+            "get": {
+                "security": [
+                    {
+                        "AdminSessionCookie": []
+                    }
+                ],
+                "description": "The organizations of one region, or of every region when ` + "`" + `region` + "`" + ` is empty, newest first, with their verification status. ` + "`" + `q` + "`" + ` matches the legal name or the owner's email. Needs ORG_APPLY=grpc.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin/companies"
+                ],
+                "summary": "List companies and personal organizations",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "uk, us, eu, africa or asia",
+                        "name": "region",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Legal name or owner email",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "not_started, pending, verified or failed",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "business or individual",
+                        "name": "kind",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size (default 50, at most 100)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rows to skip",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_identityhttp.AdminCompanyListEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/companies/{id}": {
             "delete": {
                 "security": [
@@ -748,6 +817,77 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/companies/{id}/verify": {
+            "post": {
+                "security": [
+                    {
+                        "AdminSessionCookie": []
+                    }
+                ],
+                "description": "Verifies any organization that is not verified yet, whatever state its case is in, including one that never submitted details. The note says what was checked and is kept in the case history with the reviewer. A review item still open is closed. The company gets no email. Needs ORG_APPLY=grpc.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin/companies"
+                ],
+                "summary": "Verify a company or individual by hand",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Company ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Company region (uk, us, eu, africa, asia)",
+                        "name": "region",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "description": "What was checked",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_identityhttp.AdminVerifyCompanyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_identityhttp.AdminVerifyCompanyEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
                         }
@@ -13979,6 +14119,43 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_identityhttp.AdminCompanyItem": {
+            "type": "object",
+            "properties": {
+                "company_id": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "legal_name": {
+                    "type": "string"
+                },
+                "owner_email": {
+                    "type": "string"
+                },
+                "region": {
+                    "type": "string"
+                },
+                "verification_status": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_identityhttp.AdminCompanyListEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_identityhttp.AdminCompanyItem"
+                    }
+                }
+            }
+        },
         "internal_identityhttp.AdminCreateRoleRequest": {
             "type": "object",
             "properties": {
@@ -14396,6 +14573,33 @@ const docTemplate = `{
                         "inactive_entity",
                         "wrong_country"
                     ]
+                }
+            }
+        },
+        "internal_identityhttp.AdminVerifyCompanyData": {
+            "type": "object",
+            "properties": {
+                "company_id": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_identityhttp.AdminVerifyCompanyEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/internal_identityhttp.AdminVerifyCompanyData"
+                }
+            }
+        },
+        "internal_identityhttp.AdminVerifyCompanyRequest": {
+            "type": "object",
+            "properties": {
+                "note": {
+                    "type": "string"
                 }
             }
         },

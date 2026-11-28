@@ -2437,6 +2437,341 @@ func (x *GetOnboardingProgressResponse) GetCompletedSteps() []string {
 	return nil
 }
 
+type ListCompaniesForAdminRequest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Region string                 `protobuf:"bytes,1,opt,name=region,proto3" json:"region,omitempty"`
+	// Matches the legal name, case-insensitively, anywhere in it. Empty: every company.
+	Query string `protobuf:"bytes,2,opt,name=query,proto3" json:"query,omitempty"`
+	// not_started, pending, verified or failed. Empty: any.
+	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	// business or individual. Empty: any.
+	Kind          string `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
+	Limit         int32  `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
+	Offset        int32  `protobuf:"varint,6,opt,name=offset,proto3" json:"offset,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListCompaniesForAdminRequest) Reset() {
+	*x = ListCompaniesForAdminRequest{}
+	mi := &file_openhr_org_v1_org_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListCompaniesForAdminRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListCompaniesForAdminRequest) ProtoMessage() {}
+
+func (x *ListCompaniesForAdminRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_openhr_org_v1_org_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListCompaniesForAdminRequest.ProtoReflect.Descriptor instead.
+func (*ListCompaniesForAdminRequest) Descriptor() ([]byte, []int) {
+	return file_openhr_org_v1_org_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *ListCompaniesForAdminRequest) GetRegion() string {
+	if x != nil {
+		return x.Region
+	}
+	return ""
+}
+
+func (x *ListCompaniesForAdminRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *ListCompaniesForAdminRequest) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *ListCompaniesForAdminRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *ListCompaniesForAdminRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *ListCompaniesForAdminRequest) GetOffset() int32 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+type AdminCompany struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	CompanyId          string                 `protobuf:"bytes,1,opt,name=company_id,json=companyId,proto3" json:"company_id,omitempty"`
+	Region             string                 `protobuf:"bytes,2,opt,name=region,proto3" json:"region,omitempty"`
+	LegalName          string                 `protobuf:"bytes,3,opt,name=legal_name,json=legalName,proto3" json:"legal_name,omitempty"`
+	Kind               string                 `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
+	VerificationStatus string                 `protobuf:"bytes,5,opt,name=verification_status,json=verificationStatus,proto3" json:"verification_status,omitempty"`
+	OwnerEmail         string                 `protobuf:"bytes,6,opt,name=owner_email,json=ownerEmail,proto3" json:"owner_email,omitempty"`
+	CreatedAt          *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *AdminCompany) Reset() {
+	*x = AdminCompany{}
+	mi := &file_openhr_org_v1_org_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AdminCompany) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AdminCompany) ProtoMessage() {}
+
+func (x *AdminCompany) ProtoReflect() protoreflect.Message {
+	mi := &file_openhr_org_v1_org_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AdminCompany.ProtoReflect.Descriptor instead.
+func (*AdminCompany) Descriptor() ([]byte, []int) {
+	return file_openhr_org_v1_org_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *AdminCompany) GetCompanyId() string {
+	if x != nil {
+		return x.CompanyId
+	}
+	return ""
+}
+
+func (x *AdminCompany) GetRegion() string {
+	if x != nil {
+		return x.Region
+	}
+	return ""
+}
+
+func (x *AdminCompany) GetLegalName() string {
+	if x != nil {
+		return x.LegalName
+	}
+	return ""
+}
+
+func (x *AdminCompany) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *AdminCompany) GetVerificationStatus() string {
+	if x != nil {
+		return x.VerificationStatus
+	}
+	return ""
+}
+
+func (x *AdminCompany) GetOwnerEmail() string {
+	if x != nil {
+		return x.OwnerEmail
+	}
+	return ""
+}
+
+func (x *AdminCompany) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+type ListCompaniesForAdminResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Companies     []*AdminCompany        `protobuf:"bytes,1,rep,name=companies,proto3" json:"companies,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListCompaniesForAdminResponse) Reset() {
+	*x = ListCompaniesForAdminResponse{}
+	mi := &file_openhr_org_v1_org_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListCompaniesForAdminResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListCompaniesForAdminResponse) ProtoMessage() {}
+
+func (x *ListCompaniesForAdminResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_openhr_org_v1_org_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListCompaniesForAdminResponse.ProtoReflect.Descriptor instead.
+func (*ListCompaniesForAdminResponse) Descriptor() ([]byte, []int) {
+	return file_openhr_org_v1_org_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *ListCompaniesForAdminResponse) GetCompanies() []*AdminCompany {
+	if x != nil {
+		return x.Companies
+	}
+	return nil
+}
+
+type VerifyCompanyManuallyRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	CompanyId       string                 `protobuf:"bytes,1,opt,name=company_id,json=companyId,proto3" json:"company_id,omitempty"`
+	Region          string                 `protobuf:"bytes,2,opt,name=region,proto3" json:"region,omitempty"`
+	ReviewerAdminId string                 `protobuf:"bytes,3,opt,name=reviewer_admin_id,json=reviewerAdminId,proto3" json:"reviewer_admin_id,omitempty"`
+	Note            string                 `protobuf:"bytes,4,opt,name=note,proto3" json:"note,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *VerifyCompanyManuallyRequest) Reset() {
+	*x = VerifyCompanyManuallyRequest{}
+	mi := &file_openhr_org_v1_org_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifyCompanyManuallyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifyCompanyManuallyRequest) ProtoMessage() {}
+
+func (x *VerifyCompanyManuallyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_openhr_org_v1_org_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifyCompanyManuallyRequest.ProtoReflect.Descriptor instead.
+func (*VerifyCompanyManuallyRequest) Descriptor() ([]byte, []int) {
+	return file_openhr_org_v1_org_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *VerifyCompanyManuallyRequest) GetCompanyId() string {
+	if x != nil {
+		return x.CompanyId
+	}
+	return ""
+}
+
+func (x *VerifyCompanyManuallyRequest) GetRegion() string {
+	if x != nil {
+		return x.Region
+	}
+	return ""
+}
+
+func (x *VerifyCompanyManuallyRequest) GetReviewerAdminId() string {
+	if x != nil {
+		return x.ReviewerAdminId
+	}
+	return ""
+}
+
+func (x *VerifyCompanyManuallyRequest) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
+type VerifyCompanyManuallyResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        KybStatus              `protobuf:"varint,1,opt,name=status,proto3,enum=openhr.org.v1.KybStatus" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VerifyCompanyManuallyResponse) Reset() {
+	*x = VerifyCompanyManuallyResponse{}
+	mi := &file_openhr_org_v1_org_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifyCompanyManuallyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifyCompanyManuallyResponse) ProtoMessage() {}
+
+func (x *VerifyCompanyManuallyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_openhr_org_v1_org_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifyCompanyManuallyResponse.ProtoReflect.Descriptor instead.
+func (*VerifyCompanyManuallyResponse) Descriptor() ([]byte, []int) {
+	return file_openhr_org_v1_org_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *VerifyCompanyManuallyResponse) GetStatus() KybStatus {
+	if x != nil {
+		return x.Status
+	}
+	return KybStatus_KYB_STATUS_UNSPECIFIED
+}
+
 var File_openhr_org_v1_org_proto protoreflect.FileDescriptor
 
 const file_openhr_org_v1_org_proto_rawDesc = "" +
@@ -2613,7 +2948,36 @@ const file_openhr_org_v1_org_proto_rawDesc = "" +
 	"\x1dGetOnboardingProgressResponse\x12\x14\n" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x12!\n" +
 	"\fcurrent_step\x18\x02 \x01(\tR\vcurrentStep\x12'\n" +
-	"\x0fcompleted_steps\x18\x03 \x03(\tR\x0ecompletedSteps*\xa5\x01\n" +
+	"\x0fcompleted_steps\x18\x03 \x03(\tR\x0ecompletedSteps\"\xa6\x01\n" +
+	"\x1cListCompaniesForAdminRequest\x12\x16\n" +
+	"\x06region\x18\x01 \x01(\tR\x06region\x12\x14\n" +
+	"\x05query\x18\x02 \x01(\tR\x05query\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12\x12\n" +
+	"\x04kind\x18\x04 \x01(\tR\x04kind\x12\x14\n" +
+	"\x05limit\x18\x05 \x01(\x05R\x05limit\x12\x16\n" +
+	"\x06offset\x18\x06 \x01(\x05R\x06offset\"\x85\x02\n" +
+	"\fAdminCompany\x12\x1d\n" +
+	"\n" +
+	"company_id\x18\x01 \x01(\tR\tcompanyId\x12\x16\n" +
+	"\x06region\x18\x02 \x01(\tR\x06region\x12\x1d\n" +
+	"\n" +
+	"legal_name\x18\x03 \x01(\tR\tlegalName\x12\x12\n" +
+	"\x04kind\x18\x04 \x01(\tR\x04kind\x12/\n" +
+	"\x13verification_status\x18\x05 \x01(\tR\x12verificationStatus\x12\x1f\n" +
+	"\vowner_email\x18\x06 \x01(\tR\n" +
+	"ownerEmail\x129\n" +
+	"\n" +
+	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"Z\n" +
+	"\x1dListCompaniesForAdminResponse\x129\n" +
+	"\tcompanies\x18\x01 \x03(\v2\x1b.openhr.org.v1.AdminCompanyR\tcompanies\"\x95\x01\n" +
+	"\x1cVerifyCompanyManuallyRequest\x12\x1d\n" +
+	"\n" +
+	"company_id\x18\x01 \x01(\tR\tcompanyId\x12\x16\n" +
+	"\x06region\x18\x02 \x01(\tR\x06region\x12*\n" +
+	"\x11reviewer_admin_id\x18\x03 \x01(\tR\x0freviewerAdminId\x12\x12\n" +
+	"\x04note\x18\x04 \x01(\tR\x04note\"Q\n" +
+	"\x1dVerifyCompanyManuallyResponse\x120\n" +
+	"\x06status\x18\x01 \x01(\x0e2\x18.openhr.org.v1.KybStatusR\x06status*\xa5\x01\n" +
 	"\tKybStatus\x12\x1a\n" +
 	"\x16KYB_STATUS_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16KYB_STATUS_NOT_STARTED\x10\x01\x12\x16\n" +
@@ -2639,12 +3003,14 @@ const file_openhr_org_v1_org_proto_rawDesc = "" +
 	"\x18CompleteRegionOnboarding\x12..openhr.org.v1.CompleteRegionOnboardingRequest\x1a/.openhr.org.v1.CompleteRegionOnboardingResponse\x12N\n" +
 	"\tSubmitKyb\x12\x1f.openhr.org.v1.SubmitKybRequest\x1a .openhr.org.v1.SubmitKybResponse\x12W\n" +
 	"\fGetKybStatus\x12\".openhr.org.v1.GetKybStatusRequest\x1a#.openhr.org.v1.GetKybStatusResponse\x12r\n" +
-	"\x15GetOnboardingProgress\x12+.openhr.org.v1.GetOnboardingProgressRequest\x1a,.openhr.org.v1.GetOnboardingProgressResponse2\xa2\x03\n" +
+	"\x15GetOnboardingProgress\x12+.openhr.org.v1.GetOnboardingProgressRequest\x1a,.openhr.org.v1.GetOnboardingProgressResponse2\x8a\x05\n" +
 	"\x0fAdminOrgService\x12c\n" +
 	"\x10ApplyKybDecision\x12&.openhr.org.v1.ApplyKybDecisionRequest\x1a'.openhr.org.v1.ApplyKybDecisionResponse\x12f\n" +
 	"\x11GetCompanyByOwner\x12'.openhr.org.v1.GetCompanyByOwnerRequest\x1a(.openhr.org.v1.GetCompanyByOwnerResponse\x12Z\n" +
 	"\rDeleteCompany\x12#.openhr.org.v1.DeleteCompanyRequest\x1a$.openhr.org.v1.DeleteCompanyResponse\x12f\n" +
-	"\x11ReactivateCompany\x12'.openhr.org.v1.ReactivateCompanyRequest\x1a(.openhr.org.v1.ReactivateCompanyResponseB\xa7\x01\n" +
+	"\x11ReactivateCompany\x12'.openhr.org.v1.ReactivateCompanyRequest\x1a(.openhr.org.v1.ReactivateCompanyResponse\x12r\n" +
+	"\x15ListCompaniesForAdmin\x12+.openhr.org.v1.ListCompaniesForAdminRequest\x1a,.openhr.org.v1.ListCompaniesForAdminResponse\x12r\n" +
+	"\x15VerifyCompanyManually\x12+.openhr.org.v1.VerifyCompanyManuallyRequest\x1a,.openhr.org.v1.VerifyCompanyManuallyResponseB\xa7\x01\n" +
 	"\x11com.openhr.org.v1B\bOrgProtoP\x01Z2github.com/Angle-HR/server/gen/openhr/org/v1;orgv1\xa2\x02\x03OOX\xaa\x02\rOpenhr.Org.V1\xca\x02\rOpenhr\\Org\\V1\xe2\x02\x19Openhr\\Org\\V1\\GPBMetadata\xea\x02\x0fOpenhr::Org::V1b\x06proto3"
 
 var (
@@ -2660,7 +3026,7 @@ func file_openhr_org_v1_org_proto_rawDescGZIP() []byte {
 }
 
 var file_openhr_org_v1_org_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_openhr_org_v1_org_proto_msgTypes = make([]protoimpl.MessageInfo, 43)
+var file_openhr_org_v1_org_proto_msgTypes = make([]protoimpl.MessageInfo, 48)
 var file_openhr_org_v1_org_proto_goTypes = []any{
 	(KybStatus)(0),                           // 0: openhr.org.v1.KybStatus
 	(*Company)(nil),                          // 1: openhr.org.v1.Company
@@ -2706,69 +3072,81 @@ var file_openhr_org_v1_org_proto_goTypes = []any{
 	(*GetCompanyByOwnerResponse)(nil),        // 41: openhr.org.v1.GetCompanyByOwnerResponse
 	(*GetOnboardingProgressRequest)(nil),     // 42: openhr.org.v1.GetOnboardingProgressRequest
 	(*GetOnboardingProgressResponse)(nil),    // 43: openhr.org.v1.GetOnboardingProgressResponse
-	(*timestamppb.Timestamp)(nil),            // 44: google.protobuf.Timestamp
+	(*ListCompaniesForAdminRequest)(nil),     // 44: openhr.org.v1.ListCompaniesForAdminRequest
+	(*AdminCompany)(nil),                     // 45: openhr.org.v1.AdminCompany
+	(*ListCompaniesForAdminResponse)(nil),    // 46: openhr.org.v1.ListCompaniesForAdminResponse
+	(*VerifyCompanyManuallyRequest)(nil),     // 47: openhr.org.v1.VerifyCompanyManuallyRequest
+	(*VerifyCompanyManuallyResponse)(nil),    // 48: openhr.org.v1.VerifyCompanyManuallyResponse
+	(*timestamppb.Timestamp)(nil),            // 49: google.protobuf.Timestamp
 }
 var file_openhr_org_v1_org_proto_depIdxs = []int32{
 	0,  // 0: openhr.org.v1.Company.kyb_status:type_name -> openhr.org.v1.KybStatus
 	1,  // 1: openhr.org.v1.GetCompanyResponse.company:type_name -> openhr.org.v1.Company
 	0,  // 2: openhr.org.v1.GetPublishReadinessResponse.kyb_status:type_name -> openhr.org.v1.KybStatus
-	44, // 3: openhr.org.v1.GetPublishReadinessResponse.dpa_accepted_at:type_name -> google.protobuf.Timestamp
+	49, // 3: openhr.org.v1.GetPublishReadinessResponse.dpa_accepted_at:type_name -> google.protobuf.Timestamp
 	10, // 4: openhr.org.v1.ListMembersResponse.members:type_name -> openhr.org.v1.CompanyMember
 	10, // 5: openhr.org.v1.SetMemberRolesResponse.member:type_name -> openhr.org.v1.CompanyMember
-	44, // 6: openhr.org.v1.AcceptAgreementResponse.accepted_at:type_name -> google.protobuf.Timestamp
+	49, // 6: openhr.org.v1.AcceptAgreementResponse.accepted_at:type_name -> google.protobuf.Timestamp
 	1,  // 7: openhr.org.v1.ListCompaniesResponse.companies:type_name -> openhr.org.v1.Company
 	23, // 8: openhr.org.v1.ListIndustriesResponse.industries:type_name -> openhr.org.v1.Industry
 	0,  // 9: openhr.org.v1.SubmitKybResponse.status:type_name -> openhr.org.v1.KybStatus
 	0,  // 10: openhr.org.v1.GetKybStatusResponse.status:type_name -> openhr.org.v1.KybStatus
-	44, // 11: openhr.org.v1.DeleteCompanyResponse.deleted_at:type_name -> google.protobuf.Timestamp
-	44, // 12: openhr.org.v1.ReactivateCompanyResponse.reactivated_at:type_name -> google.protobuf.Timestamp
+	49, // 11: openhr.org.v1.DeleteCompanyResponse.deleted_at:type_name -> google.protobuf.Timestamp
+	49, // 12: openhr.org.v1.ReactivateCompanyResponse.reactivated_at:type_name -> google.protobuf.Timestamp
 	0,  // 13: openhr.org.v1.ApplyKybDecisionResponse.status:type_name -> openhr.org.v1.KybStatus
 	1,  // 14: openhr.org.v1.GetCompanyByOwnerResponse.company:type_name -> openhr.org.v1.Company
-	2,  // 15: openhr.org.v1.OrgService.ResolveMembership:input_type -> openhr.org.v1.ResolveMembershipRequest
-	4,  // 16: openhr.org.v1.OrgService.GetCompany:input_type -> openhr.org.v1.GetCompanyRequest
-	6,  // 17: openhr.org.v1.OrgService.GetCompanyContact:input_type -> openhr.org.v1.GetCompanyContactRequest
-	8,  // 18: openhr.org.v1.OrgService.GetPublishReadiness:input_type -> openhr.org.v1.GetPublishReadinessRequest
-	11, // 19: openhr.org.v1.OrgService.ListMembers:input_type -> openhr.org.v1.ListMembersRequest
-	13, // 20: openhr.org.v1.OrgService.AddMember:input_type -> openhr.org.v1.AddMemberRequest
-	15, // 21: openhr.org.v1.OrgService.SetMemberRoles:input_type -> openhr.org.v1.SetMemberRolesRequest
-	17, // 22: openhr.org.v1.OrgService.AcceptAgreement:input_type -> openhr.org.v1.AcceptAgreementRequest
-	19, // 23: openhr.org.v1.OrgService.SetPrivacyContact:input_type -> openhr.org.v1.SetPrivacyContactRequest
-	21, // 24: openhr.org.v1.OrgService.ListCompanies:input_type -> openhr.org.v1.ListCompaniesRequest
-	24, // 25: openhr.org.v1.OrgService.ListIndustries:input_type -> openhr.org.v1.ListIndustriesRequest
-	26, // 26: openhr.org.v1.OrgService.ValidateIndustry:input_type -> openhr.org.v1.ValidateIndustryRequest
-	28, // 27: openhr.org.v1.OrgService.CompleteRegionOnboarding:input_type -> openhr.org.v1.CompleteRegionOnboardingRequest
-	30, // 28: openhr.org.v1.OrgService.SubmitKyb:input_type -> openhr.org.v1.SubmitKybRequest
-	32, // 29: openhr.org.v1.OrgService.GetKybStatus:input_type -> openhr.org.v1.GetKybStatusRequest
-	42, // 30: openhr.org.v1.OrgService.GetOnboardingProgress:input_type -> openhr.org.v1.GetOnboardingProgressRequest
-	38, // 31: openhr.org.v1.AdminOrgService.ApplyKybDecision:input_type -> openhr.org.v1.ApplyKybDecisionRequest
-	40, // 32: openhr.org.v1.AdminOrgService.GetCompanyByOwner:input_type -> openhr.org.v1.GetCompanyByOwnerRequest
-	34, // 33: openhr.org.v1.AdminOrgService.DeleteCompany:input_type -> openhr.org.v1.DeleteCompanyRequest
-	36, // 34: openhr.org.v1.AdminOrgService.ReactivateCompany:input_type -> openhr.org.v1.ReactivateCompanyRequest
-	3,  // 35: openhr.org.v1.OrgService.ResolveMembership:output_type -> openhr.org.v1.ResolveMembershipResponse
-	5,  // 36: openhr.org.v1.OrgService.GetCompany:output_type -> openhr.org.v1.GetCompanyResponse
-	7,  // 37: openhr.org.v1.OrgService.GetCompanyContact:output_type -> openhr.org.v1.GetCompanyContactResponse
-	9,  // 38: openhr.org.v1.OrgService.GetPublishReadiness:output_type -> openhr.org.v1.GetPublishReadinessResponse
-	12, // 39: openhr.org.v1.OrgService.ListMembers:output_type -> openhr.org.v1.ListMembersResponse
-	14, // 40: openhr.org.v1.OrgService.AddMember:output_type -> openhr.org.v1.AddMemberResponse
-	16, // 41: openhr.org.v1.OrgService.SetMemberRoles:output_type -> openhr.org.v1.SetMemberRolesResponse
-	18, // 42: openhr.org.v1.OrgService.AcceptAgreement:output_type -> openhr.org.v1.AcceptAgreementResponse
-	20, // 43: openhr.org.v1.OrgService.SetPrivacyContact:output_type -> openhr.org.v1.SetPrivacyContactResponse
-	22, // 44: openhr.org.v1.OrgService.ListCompanies:output_type -> openhr.org.v1.ListCompaniesResponse
-	25, // 45: openhr.org.v1.OrgService.ListIndustries:output_type -> openhr.org.v1.ListIndustriesResponse
-	27, // 46: openhr.org.v1.OrgService.ValidateIndustry:output_type -> openhr.org.v1.ValidateIndustryResponse
-	29, // 47: openhr.org.v1.OrgService.CompleteRegionOnboarding:output_type -> openhr.org.v1.CompleteRegionOnboardingResponse
-	31, // 48: openhr.org.v1.OrgService.SubmitKyb:output_type -> openhr.org.v1.SubmitKybResponse
-	33, // 49: openhr.org.v1.OrgService.GetKybStatus:output_type -> openhr.org.v1.GetKybStatusResponse
-	43, // 50: openhr.org.v1.OrgService.GetOnboardingProgress:output_type -> openhr.org.v1.GetOnboardingProgressResponse
-	39, // 51: openhr.org.v1.AdminOrgService.ApplyKybDecision:output_type -> openhr.org.v1.ApplyKybDecisionResponse
-	41, // 52: openhr.org.v1.AdminOrgService.GetCompanyByOwner:output_type -> openhr.org.v1.GetCompanyByOwnerResponse
-	35, // 53: openhr.org.v1.AdminOrgService.DeleteCompany:output_type -> openhr.org.v1.DeleteCompanyResponse
-	37, // 54: openhr.org.v1.AdminOrgService.ReactivateCompany:output_type -> openhr.org.v1.ReactivateCompanyResponse
-	35, // [35:55] is the sub-list for method output_type
-	15, // [15:35] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	49, // 15: openhr.org.v1.AdminCompany.created_at:type_name -> google.protobuf.Timestamp
+	45, // 16: openhr.org.v1.ListCompaniesForAdminResponse.companies:type_name -> openhr.org.v1.AdminCompany
+	0,  // 17: openhr.org.v1.VerifyCompanyManuallyResponse.status:type_name -> openhr.org.v1.KybStatus
+	2,  // 18: openhr.org.v1.OrgService.ResolveMembership:input_type -> openhr.org.v1.ResolveMembershipRequest
+	4,  // 19: openhr.org.v1.OrgService.GetCompany:input_type -> openhr.org.v1.GetCompanyRequest
+	6,  // 20: openhr.org.v1.OrgService.GetCompanyContact:input_type -> openhr.org.v1.GetCompanyContactRequest
+	8,  // 21: openhr.org.v1.OrgService.GetPublishReadiness:input_type -> openhr.org.v1.GetPublishReadinessRequest
+	11, // 22: openhr.org.v1.OrgService.ListMembers:input_type -> openhr.org.v1.ListMembersRequest
+	13, // 23: openhr.org.v1.OrgService.AddMember:input_type -> openhr.org.v1.AddMemberRequest
+	15, // 24: openhr.org.v1.OrgService.SetMemberRoles:input_type -> openhr.org.v1.SetMemberRolesRequest
+	17, // 25: openhr.org.v1.OrgService.AcceptAgreement:input_type -> openhr.org.v1.AcceptAgreementRequest
+	19, // 26: openhr.org.v1.OrgService.SetPrivacyContact:input_type -> openhr.org.v1.SetPrivacyContactRequest
+	21, // 27: openhr.org.v1.OrgService.ListCompanies:input_type -> openhr.org.v1.ListCompaniesRequest
+	24, // 28: openhr.org.v1.OrgService.ListIndustries:input_type -> openhr.org.v1.ListIndustriesRequest
+	26, // 29: openhr.org.v1.OrgService.ValidateIndustry:input_type -> openhr.org.v1.ValidateIndustryRequest
+	28, // 30: openhr.org.v1.OrgService.CompleteRegionOnboarding:input_type -> openhr.org.v1.CompleteRegionOnboardingRequest
+	30, // 31: openhr.org.v1.OrgService.SubmitKyb:input_type -> openhr.org.v1.SubmitKybRequest
+	32, // 32: openhr.org.v1.OrgService.GetKybStatus:input_type -> openhr.org.v1.GetKybStatusRequest
+	42, // 33: openhr.org.v1.OrgService.GetOnboardingProgress:input_type -> openhr.org.v1.GetOnboardingProgressRequest
+	38, // 34: openhr.org.v1.AdminOrgService.ApplyKybDecision:input_type -> openhr.org.v1.ApplyKybDecisionRequest
+	40, // 35: openhr.org.v1.AdminOrgService.GetCompanyByOwner:input_type -> openhr.org.v1.GetCompanyByOwnerRequest
+	34, // 36: openhr.org.v1.AdminOrgService.DeleteCompany:input_type -> openhr.org.v1.DeleteCompanyRequest
+	36, // 37: openhr.org.v1.AdminOrgService.ReactivateCompany:input_type -> openhr.org.v1.ReactivateCompanyRequest
+	44, // 38: openhr.org.v1.AdminOrgService.ListCompaniesForAdmin:input_type -> openhr.org.v1.ListCompaniesForAdminRequest
+	47, // 39: openhr.org.v1.AdminOrgService.VerifyCompanyManually:input_type -> openhr.org.v1.VerifyCompanyManuallyRequest
+	3,  // 40: openhr.org.v1.OrgService.ResolveMembership:output_type -> openhr.org.v1.ResolveMembershipResponse
+	5,  // 41: openhr.org.v1.OrgService.GetCompany:output_type -> openhr.org.v1.GetCompanyResponse
+	7,  // 42: openhr.org.v1.OrgService.GetCompanyContact:output_type -> openhr.org.v1.GetCompanyContactResponse
+	9,  // 43: openhr.org.v1.OrgService.GetPublishReadiness:output_type -> openhr.org.v1.GetPublishReadinessResponse
+	12, // 44: openhr.org.v1.OrgService.ListMembers:output_type -> openhr.org.v1.ListMembersResponse
+	14, // 45: openhr.org.v1.OrgService.AddMember:output_type -> openhr.org.v1.AddMemberResponse
+	16, // 46: openhr.org.v1.OrgService.SetMemberRoles:output_type -> openhr.org.v1.SetMemberRolesResponse
+	18, // 47: openhr.org.v1.OrgService.AcceptAgreement:output_type -> openhr.org.v1.AcceptAgreementResponse
+	20, // 48: openhr.org.v1.OrgService.SetPrivacyContact:output_type -> openhr.org.v1.SetPrivacyContactResponse
+	22, // 49: openhr.org.v1.OrgService.ListCompanies:output_type -> openhr.org.v1.ListCompaniesResponse
+	25, // 50: openhr.org.v1.OrgService.ListIndustries:output_type -> openhr.org.v1.ListIndustriesResponse
+	27, // 51: openhr.org.v1.OrgService.ValidateIndustry:output_type -> openhr.org.v1.ValidateIndustryResponse
+	29, // 52: openhr.org.v1.OrgService.CompleteRegionOnboarding:output_type -> openhr.org.v1.CompleteRegionOnboardingResponse
+	31, // 53: openhr.org.v1.OrgService.SubmitKyb:output_type -> openhr.org.v1.SubmitKybResponse
+	33, // 54: openhr.org.v1.OrgService.GetKybStatus:output_type -> openhr.org.v1.GetKybStatusResponse
+	43, // 55: openhr.org.v1.OrgService.GetOnboardingProgress:output_type -> openhr.org.v1.GetOnboardingProgressResponse
+	39, // 56: openhr.org.v1.AdminOrgService.ApplyKybDecision:output_type -> openhr.org.v1.ApplyKybDecisionResponse
+	41, // 57: openhr.org.v1.AdminOrgService.GetCompanyByOwner:output_type -> openhr.org.v1.GetCompanyByOwnerResponse
+	35, // 58: openhr.org.v1.AdminOrgService.DeleteCompany:output_type -> openhr.org.v1.DeleteCompanyResponse
+	37, // 59: openhr.org.v1.AdminOrgService.ReactivateCompany:output_type -> openhr.org.v1.ReactivateCompanyResponse
+	46, // 60: openhr.org.v1.AdminOrgService.ListCompaniesForAdmin:output_type -> openhr.org.v1.ListCompaniesForAdminResponse
+	48, // 61: openhr.org.v1.AdminOrgService.VerifyCompanyManually:output_type -> openhr.org.v1.VerifyCompanyManuallyResponse
+	40, // [40:62] is the sub-list for method output_type
+	18, // [18:40] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_openhr_org_v1_org_proto_init() }
@@ -2782,7 +3160,7 @@ func file_openhr_org_v1_org_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_openhr_org_v1_org_proto_rawDesc), len(file_openhr_org_v1_org_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   43,
+			NumMessages:   48,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
@@ -441,5 +442,61 @@ func TestSubmitRejectsUnsupportedCountry(t *testing.T) {
 	}
 	if _, err := f.svc.ChangeCountry(context.Background(), "org-1", "KE", "u1"); !errors.As(err, &invalid) {
 		t.Fatalf("ChangeCountry must refuse an unsupported country, got %v", err)
+	}
+}
+
+func TestManualVerifyWithoutACase(t *testing.T) {
+	f := newFixture()
+	ctx := context.Background()
+	seed := Record{LegalName: "Acme Ltd"}
+	for name, c := range map[string]struct{ reviewer, note string }{
+		"no reviewer": {"", "checked the registry"},
+		"no note":     {"op1", "   "},
+		"long note":   {"op1", strings.Repeat("x", MaxManualNote+1)},
+	} {
+		if _, err := f.svc.ManualVerify(ctx, "org1", c.reviewer, c.note, seed); !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if _, err := f.svc.ManualVerify(ctx, "org1", "op1", "checked", Record{}); !errors.Is(err, ErrInvalidInput) {
+		t.Errorf("no name to put on the case: err = %v", err)
+	}
+	if f.st.saves != 0 {
+		t.Fatal("a refused request saved something")
+	}
+
+	rec, err := f.svc.ManualVerify(ctx, "org1", "op1", " saw the certificate of incorporation ", seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Status != StatusVerified || rec.ReviewerID != "op1" || rec.VerifiedAt == nil || rec.CountryCode != "ZZ" || rec.LegalName != "Acme Ltd" {
+		t.Fatalf("verified = %+v", rec)
+	}
+	ev := f.st.events[len(f.st.events)-1]
+	if ev.Name != "manually_verified" || ev.ActorID != "op1" || ev.Detail["note"] != "saw the certificate of incorporation" {
+		t.Fatalf("event = %+v", ev)
+	}
+	if len(f.n.sent) != 0 {
+		t.Fatal("the company was emailed")
+	}
+	if _, err = f.svc.ManualVerify(ctx, "org1", "op1", "again", seed); !errors.Is(err, ErrAlreadyVerified) {
+		t.Fatalf("second verify: err = %v", err)
+	}
+}
+
+func TestManualVerifyClosesTheQueueItem(t *testing.T) {
+	f := queuedTier2(t)
+	rec, err := f.svc.ManualVerify(context.Background(), "org1", "op1", "called the registry", Record{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Status != StatusVerified || rec.RegistrationNumber != "PVT-ABC123" {
+		t.Fatalf("an existing case lost its details: %+v", rec)
+	}
+	if f.q.pending["org1"] || !f.q.resolved["org1"] {
+		t.Fatal("the review item should be closed as approved")
+	}
+	if len(f.n.sent) != 0 {
+		t.Fatal("the company was emailed")
 	}
 }

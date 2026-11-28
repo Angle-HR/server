@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Angle-HR/server/internal/countrycode"
 )
@@ -313,6 +314,50 @@ func (s *Service) Review(
 	}
 	if !approve {
 		s.notify(ctx, organizationID, NoticeFailed, reason)
+	}
+	return rec, nil
+}
+
+// MaxManualNote is the longest note a manual verification takes.
+const MaxManualNote = 1000
+
+// ManualVerify verifies an organization on a reviewer's own checks, whatever state its case is in: waiting in the
+// queue, failed, or never started. seed fills in a case that does not exist yet (the verification row needs a
+// country and a name); an existing case keeps what it has. The note says what was checked and goes to the case
+// history. Any open review item is closed and the company gets no email. A verified organization is ErrAlreadyVerified.
+func (s *Service) ManualVerify(ctx context.Context, organizationID, reviewerID, note string, seed Record) (*Record, error) {
+	note = strings.TrimSpace(note)
+	if reviewerID == "" || note == "" || utf8.RuneCountInString(note) > MaxManualNote {
+		return nil, ErrInvalidInput
+	}
+	rec, err := s.Store.Load(ctx, organizationID)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
+		seed.OrganizationID = organizationID
+		if seed.CountryCode == "" {
+			seed.CountryCode = "ZZ" // not on file: the code the ISO standard keeps for a country that is not known
+		}
+		if seed.LegalName == "" {
+			return nil, ErrInvalidInput
+		}
+		seed.Tier, seed.Status = Tier2, StatusNotStarted
+		rec = &seed
+	}
+	if rec.Status == StatusVerified {
+		return nil, ErrAlreadyVerified
+	}
+	now := s.now()
+	rec.Status, rec.FailureReason, rec.VerifiedAt = StatusVerified, "", &now
+	rec.ReviewerID, rec.CheckedAt, rec.NoticesSent = reviewerID, &now, 0
+	ev := Event{OrganizationID: organizationID, Name: "manually_verified", Status: StatusVerified, ActorID: reviewerID,
+		Detail: map[string]any{"note": note}, At: now}
+	if err = s.Store.Save(ctx, rec, ev); err != nil {
+		return nil, err
+	}
+	if err = s.Queue.Resolve(ctx, organizationID, reviewerID, true); err != nil {
+		return rec, err
 	}
 	return rec, nil
 }

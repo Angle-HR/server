@@ -43,6 +43,9 @@ type Industry struct{ ID, Slug, Name string }
 type KYBReviewer interface {
 	Review(ctx context.Context, reg region.Region, companyID, reviewerID string, approve bool, reason kyb.FailureReason) (*kyb.Record, error)
 	Status(ctx context.Context, reg region.Region, companyID string) (*kyb.Record, error)
+	// ManualVerify verifies a company on a reviewer's own checks (kyb.Service.ManualVerify); legalName names a case
+	// that does not exist yet.
+	ManualVerify(ctx context.Context, reg region.Region, companyID, reviewerID, note, legalName string) (*kyb.Record, error)
 }
 
 // RPC implements openhr.org.v1.OrgService and AdminOrgService.
@@ -426,6 +429,64 @@ func (s *RPC) ApplyKybDecision(ctx context.Context, req *orgv1.ApplyKybDecisionR
 	return &orgv1.ApplyKybDecisionResponse{Status: kybStatus(string(rec.Status))}, nil
 }
 
+// ListCompaniesForAdmin lists one region's organizations with their verification status, for the admin's Companies page.
+func (s *RPC) ListCompaniesForAdmin(ctx context.Context, req *orgv1.ListCompaniesForAdminRequest) (*orgv1.ListCompaniesForAdminResponse, error) {
+	reg := region.Region(req.GetRegion())
+	if reg == region.RegionGlobal || !region.Valid(reg) {
+		return nil, status.Errorf(codes.InvalidArgument, "region %q is not a company region", req.GetRegion())
+	}
+	rows, err := s.Store.ListForAdmin(ctx, reg, orgstore.AdminFilter{
+		Query: req.GetQuery(), Status: req.GetStatus(), Kind: req.GetKind(), Limit: int(req.GetLimit()), Offset: int(req.GetOffset()),
+	})
+	if err != nil {
+		return nil, s.internal("ListCompaniesForAdmin", err)
+	}
+	out := &orgv1.ListCompaniesForAdminResponse{Companies: make([]*orgv1.AdminCompany, 0, len(rows))}
+	for _, c := range rows {
+		out.Companies = append(out.Companies, &orgv1.AdminCompany{
+			CompanyId: c.ID, Region: c.Region, LegalName: c.LegalName, Kind: c.Kind, VerificationStatus: c.Status,
+			OwnerEmail: c.OwnerEmail, CreatedAt: timestamppb.New(c.CreatedAt),
+		})
+	}
+	return out, nil
+}
+
+// VerifyCompanyManually verifies an organization on a reviewer's own checks (see kyb.Service.ManualVerify).
+func (s *RPC) VerifyCompanyManually(ctx context.Context, req *orgv1.VerifyCompanyManuallyRequest) (*orgv1.VerifyCompanyManuallyResponse, error) {
+	reg := region.Region(req.GetRegion())
+	if reg == region.RegionGlobal || !region.Valid(reg) {
+		return nil, status.Errorf(codes.InvalidArgument, "region %q is not a company region", req.GetRegion())
+	}
+	if req.GetCompanyId() == "" || req.GetReviewerAdminId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "company_id and reviewer_admin_id are required")
+	}
+	if strings.TrimSpace(req.GetNote()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "a note saying what was checked is required")
+	}
+	if s.KYB == nil {
+		return nil, status.Error(codes.Unavailable, "KYB review is not configured")
+	}
+	name, err := s.Store.LegalName(ctx, reg, req.GetCompanyId())
+	if errors.Is(err, orgstore.ErrNotFound) {
+		return nil, status.Error(codes.NotFound, "company not found")
+	}
+	if err != nil {
+		return nil, s.internal("VerifyCompanyManually", err)
+	}
+	rec, err := s.KYB.ManualVerify(ctx, reg, req.GetCompanyId(), req.GetReviewerAdminId(), req.GetNote(), name)
+	switch {
+	case errors.Is(err, kyb.ErrAlreadyVerified):
+		return nil, status.Error(codes.FailedPrecondition, "the company is already verified")
+	case errors.Is(err, kyb.ErrInvalidInput):
+		return nil, status.Error(codes.InvalidArgument, "the note is empty or too long")
+	case err != nil && rec == nil:
+		return nil, s.internal("VerifyCompanyManually", err)
+	case err != nil:
+		s.log().Warn("manual verification stored but closing the queue failed", "company", req.GetCompanyId(), "error", err)
+	}
+	return &orgv1.VerifyCompanyManuallyResponse{Status: kybStatus(string(rec.Status))}, nil
+}
+
 // DeleteCompany marks a company deleted and emits org.company.deleted.v1 (see orgstore.DeleteCompany).
 func (s *RPC) DeleteCompany(ctx context.Context, req *orgv1.DeleteCompanyRequest) (*orgv1.DeleteCompanyResponse, error) {
 	reg := region.Region(req.GetRegion())
@@ -518,11 +579,13 @@ var (
 // orgAllow restricts the methods only some peers call (enforced when GRPC_AUTH is token or mtls). "server" is the
 // monolith, which makes the same calls while a service is not extracted.
 var orgAllow = rpc.AllowList{
-	orgv1.OrgService_ResolveMembership_FullMethodName:      {"hiring", "applications", "identity", "server"},
-	orgv1.OrgService_GetOnboardingProgress_FullMethodName:  {"identity", "server"},
-	orgv1.OrgService_GetPublishReadiness_FullMethodName:    {"hiring", "applications", "identity", "server"},
-	orgv1.AdminOrgService_ApplyKybDecision_FullMethodName:  {"identity", "server"},
-	orgv1.AdminOrgService_GetCompanyByOwner_FullMethodName: {"identity", "server"},
-	orgv1.AdminOrgService_DeleteCompany_FullMethodName:     {"identity", "server"},
-	orgv1.AdminOrgService_ReactivateCompany_FullMethodName: {"identity", "server"},
+	orgv1.OrgService_ResolveMembership_FullMethodName:          {"hiring", "applications", "identity", "server"},
+	orgv1.OrgService_GetOnboardingProgress_FullMethodName:      {"identity", "server"},
+	orgv1.OrgService_GetPublishReadiness_FullMethodName:        {"hiring", "applications", "identity", "server"},
+	orgv1.AdminOrgService_ApplyKybDecision_FullMethodName:      {"identity", "server"},
+	orgv1.AdminOrgService_GetCompanyByOwner_FullMethodName:     {"identity", "server"},
+	orgv1.AdminOrgService_DeleteCompany_FullMethodName:         {"identity", "server"},
+	orgv1.AdminOrgService_ReactivateCompany_FullMethodName:     {"identity", "server"},
+	orgv1.AdminOrgService_ListCompaniesForAdmin_FullMethodName: {"identity", "server"},
+	orgv1.AdminOrgService_VerifyCompanyManually_FullMethodName: {"identity", "server"},
 }

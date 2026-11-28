@@ -66,6 +66,14 @@ service AdminOrgService {
   // the same transaction. Data that consumers removed on deletion does not come back; the company starts empty
   // again. The identity admin route POST /admin/companies/{id}/reactivate (superadmin only) calls it.
   rpc ReactivateCompany(ReactivateCompanyRequest) returns (ReactivateCompanyResponse);
+  // ListCompaniesForAdmin lists the companies and personal organizations of one region with their verification
+  // status, for the admin's Companies page. The identity admin route GET /admin/companies calls it once per region.
+  rpc ListCompaniesForAdmin(ListCompaniesForAdminRequest) returns (ListCompaniesForAdminResponse);
+  // VerifyCompanyManually verifies an organization on the strength of a reviewer's own checks, whatever state its
+  // case is in (including no case at all). It needs a note saying what was checked, records the reviewer in the case
+  // history, closes any open review item through identity and sends the company no email. The identity admin route
+  // POST /admin/companies/{id}/verify calls it.
+  rpc VerifyCompanyManually(VerifyCompanyManuallyRequest) returns (VerifyCompanyManuallyResponse);
 }
 
 enum KybStatus {
@@ -310,4 +318,41 @@ message GetOnboardingProgressResponse {
   bool found = 1;
   string current_step = 2;
   repeated string completed_steps = 3;
+}
+
+message ListCompaniesForAdminRequest {
+  string region = 1;
+  // Matches the legal name, case-insensitively, anywhere in it. Empty: every company.
+  string query = 2;
+  // not_started, pending, verified or failed. Empty: any.
+  string status = 3;
+  // business or individual. Empty: any.
+  string kind = 4;
+  int32 limit = 5;
+  int32 offset = 6;
+}
+
+message AdminCompany {
+  string company_id = 1;
+  string region = 2;
+  string legal_name = 3;
+  string kind = 4;
+  string verification_status = 5;
+  string owner_email = 6;
+  google.protobuf.Timestamp created_at = 7;
+}
+
+message ListCompaniesForAdminResponse {
+  repeated AdminCompany companies = 1;
+}
+
+message VerifyCompanyManuallyRequest {
+  string company_id = 1;
+  string region = 2;
+  string reviewer_admin_id = 3;
+  string note = 4;
+}
+
+message VerifyCompanyManuallyResponse {
+  KybStatus status = 1;
 }

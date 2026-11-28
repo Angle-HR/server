@@ -743,10 +743,12 @@ var OrgService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	AdminOrgService_ApplyKybDecision_FullMethodName  = "/openhr.org.v1.AdminOrgService/ApplyKybDecision"
-	AdminOrgService_GetCompanyByOwner_FullMethodName = "/openhr.org.v1.AdminOrgService/GetCompanyByOwner"
-	AdminOrgService_DeleteCompany_FullMethodName     = "/openhr.org.v1.AdminOrgService/DeleteCompany"
-	AdminOrgService_ReactivateCompany_FullMethodName = "/openhr.org.v1.AdminOrgService/ReactivateCompany"
+	AdminOrgService_ApplyKybDecision_FullMethodName      = "/openhr.org.v1.AdminOrgService/ApplyKybDecision"
+	AdminOrgService_GetCompanyByOwner_FullMethodName     = "/openhr.org.v1.AdminOrgService/GetCompanyByOwner"
+	AdminOrgService_DeleteCompany_FullMethodName         = "/openhr.org.v1.AdminOrgService/DeleteCompany"
+	AdminOrgService_ReactivateCompany_FullMethodName     = "/openhr.org.v1.AdminOrgService/ReactivateCompany"
+	AdminOrgService_ListCompaniesForAdmin_FullMethodName = "/openhr.org.v1.AdminOrgService/ListCompaniesForAdmin"
+	AdminOrgService_VerifyCompanyManually_FullMethodName = "/openhr.org.v1.AdminOrgService/VerifyCompanyManually"
 )
 
 // AdminOrgServiceClient is the client API for AdminOrgService service.
@@ -768,6 +770,14 @@ type AdminOrgServiceClient interface {
 	// the same transaction. Data that consumers removed on deletion does not come back; the company starts empty
 	// again. The identity admin route POST /admin/companies/{id}/reactivate (superadmin only) calls it.
 	ReactivateCompany(ctx context.Context, in *ReactivateCompanyRequest, opts ...grpc.CallOption) (*ReactivateCompanyResponse, error)
+	// ListCompaniesForAdmin lists the companies and personal organizations of one region with their verification
+	// status, for the admin's Companies page. The identity admin route GET /admin/companies calls it once per region.
+	ListCompaniesForAdmin(ctx context.Context, in *ListCompaniesForAdminRequest, opts ...grpc.CallOption) (*ListCompaniesForAdminResponse, error)
+	// VerifyCompanyManually verifies an organization on the strength of a reviewer's own checks, whatever state its
+	// case is in (including no case at all). It needs a note saying what was checked, records the reviewer in the case
+	// history, closes any open review item through identity and sends the company no email. The identity admin route
+	// POST /admin/companies/{id}/verify calls it.
+	VerifyCompanyManually(ctx context.Context, in *VerifyCompanyManuallyRequest, opts ...grpc.CallOption) (*VerifyCompanyManuallyResponse, error)
 }
 
 type adminOrgServiceClient struct {
@@ -818,6 +828,26 @@ func (c *adminOrgServiceClient) ReactivateCompany(ctx context.Context, in *React
 	return out, nil
 }
 
+func (c *adminOrgServiceClient) ListCompaniesForAdmin(ctx context.Context, in *ListCompaniesForAdminRequest, opts ...grpc.CallOption) (*ListCompaniesForAdminResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListCompaniesForAdminResponse)
+	err := c.cc.Invoke(ctx, AdminOrgService_ListCompaniesForAdmin_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminOrgServiceClient) VerifyCompanyManually(ctx context.Context, in *VerifyCompanyManuallyRequest, opts ...grpc.CallOption) (*VerifyCompanyManuallyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VerifyCompanyManuallyResponse)
+	err := c.cc.Invoke(ctx, AdminOrgService_VerifyCompanyManually_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AdminOrgServiceServer is the server API for AdminOrgService service.
 // All implementations must embed UnimplementedAdminOrgServiceServer
 // for forward compatibility.
@@ -837,6 +867,14 @@ type AdminOrgServiceServer interface {
 	// the same transaction. Data that consumers removed on deletion does not come back; the company starts empty
 	// again. The identity admin route POST /admin/companies/{id}/reactivate (superadmin only) calls it.
 	ReactivateCompany(context.Context, *ReactivateCompanyRequest) (*ReactivateCompanyResponse, error)
+	// ListCompaniesForAdmin lists the companies and personal organizations of one region with their verification
+	// status, for the admin's Companies page. The identity admin route GET /admin/companies calls it once per region.
+	ListCompaniesForAdmin(context.Context, *ListCompaniesForAdminRequest) (*ListCompaniesForAdminResponse, error)
+	// VerifyCompanyManually verifies an organization on the strength of a reviewer's own checks, whatever state its
+	// case is in (including no case at all). It needs a note saying what was checked, records the reviewer in the case
+	// history, closes any open review item through identity and sends the company no email. The identity admin route
+	// POST /admin/companies/{id}/verify calls it.
+	VerifyCompanyManually(context.Context, *VerifyCompanyManuallyRequest) (*VerifyCompanyManuallyResponse, error)
 	mustEmbedUnimplementedAdminOrgServiceServer()
 }
 
@@ -858,6 +896,12 @@ func (UnimplementedAdminOrgServiceServer) DeleteCompany(context.Context, *Delete
 }
 func (UnimplementedAdminOrgServiceServer) ReactivateCompany(context.Context, *ReactivateCompanyRequest) (*ReactivateCompanyResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ReactivateCompany not implemented")
+}
+func (UnimplementedAdminOrgServiceServer) ListCompaniesForAdmin(context.Context, *ListCompaniesForAdminRequest) (*ListCompaniesForAdminResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListCompaniesForAdmin not implemented")
+}
+func (UnimplementedAdminOrgServiceServer) VerifyCompanyManually(context.Context, *VerifyCompanyManuallyRequest) (*VerifyCompanyManuallyResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method VerifyCompanyManually not implemented")
 }
 func (UnimplementedAdminOrgServiceServer) mustEmbedUnimplementedAdminOrgServiceServer() {}
 func (UnimplementedAdminOrgServiceServer) testEmbeddedByValue()                         {}
@@ -952,6 +996,42 @@ func _AdminOrgService_ReactivateCompany_Handler(srv interface{}, ctx context.Con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminOrgService_ListCompaniesForAdmin_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListCompaniesForAdminRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminOrgServiceServer).ListCompaniesForAdmin(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminOrgService_ListCompaniesForAdmin_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminOrgServiceServer).ListCompaniesForAdmin(ctx, req.(*ListCompaniesForAdminRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminOrgService_VerifyCompanyManually_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(VerifyCompanyManuallyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminOrgServiceServer).VerifyCompanyManually(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminOrgService_VerifyCompanyManually_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminOrgServiceServer).VerifyCompanyManually(ctx, req.(*VerifyCompanyManuallyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AdminOrgService_ServiceDesc is the grpc.ServiceDesc for AdminOrgService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -974,6 +1054,14 @@ var AdminOrgService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReactivateCompany",
 			Handler:    _AdminOrgService_ReactivateCompany_Handler,
+		},
+		{
+			MethodName: "ListCompaniesForAdmin",
+			Handler:    _AdminOrgService_ListCompaniesForAdmin_Handler,
+		},
+		{
+			MethodName: "VerifyCompanyManually",
+			Handler:    _AdminOrgService_VerifyCompanyManually_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

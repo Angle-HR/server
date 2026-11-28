@@ -121,6 +121,8 @@ func (h *AdminHandler) RegisterProtectedRoutes(r chi.Router, mw *auth.AdminMiddl
 	r.With(mw.RequirePermission(admin.PermVerificationReview)).
 		Post("/verification/{organizationID}/review", h.reviewVerification)
 
+	r.With(mw.RequirePermission(admin.PermVerificationReview)).Get("/companies", h.listCompanies)
+	r.With(mw.RequirePermission(admin.PermVerificationReview)).Post("/companies/{id}/verify", h.verifyCompany)
 	r.With(mw.RequirePermission(admin.PermCompaniesDelete)).Delete("/companies/{id}", h.deleteCompany)
 	r.With(mw.RequirePermission(admin.PermCompaniesDelete)).Post("/companies/{id}/reactivate", h.reactivateCompany)
 }

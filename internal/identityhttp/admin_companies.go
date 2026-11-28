@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sort"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -185,4 +188,223 @@ func (h *AdminHandler) reactivateCompany(w http.ResponseWriter, r *http.Request)
 	response.Success(w, r, http.StatusOK, AdminReactivateCompanyData{
 		CompanyID: id, ReactivatedAt: at.UTC().Format(time.RFC3339), AlreadyActive: already,
 	})
+}
+
+// ---- listing and manual verification ----
+
+// AdminCompanyItem is one row of GET /admin/companies.
+type AdminCompanyItem struct {
+	CompanyID          string    `json:"company_id"`
+	Region             string    `json:"region"`
+	LegalName          string    `json:"legal_name"`
+	Kind               string    `json:"kind"`
+	VerificationStatus string    `json:"verification_status"`
+	OwnerEmail         string    `json:"owner_email"`
+	CreatedAt          time.Time `json:"created_at"`
+}
+
+// AdminCompanyQuery narrows the companies listed.
+type AdminCompanyQuery struct {
+	Query, Status, Kind string
+	Limit, Offset       int
+}
+
+// CompanyLister is what an OrgReview may also do: list one region's organizations (AdminOrgService.ListCompaniesForAdmin).
+type CompanyLister interface {
+	ListCompanies(ctx context.Context, reg region.Region, q AdminCompanyQuery) ([]AdminCompanyItem, error)
+}
+
+// ListCompanies implements CompanyLister over AdminOrgService.
+func (o *OrgGRPC) ListCompanies(ctx context.Context, reg region.Region, q AdminCompanyQuery) ([]AdminCompanyItem, error) {
+	resp, err := o.Client.ListCompaniesForAdmin(ctx, &orgv1.ListCompaniesForAdminRequest{
+		Region: string(reg), Query: q.Query, Status: q.Status, Kind: q.Kind, Limit: int32(q.Limit), Offset: int32(q.Offset),
+	})
+	if err != nil {
+		return nil, grpcToAppError(err)
+	}
+	out := make([]AdminCompanyItem, 0, len(resp.GetCompanies()))
+	for _, c := range resp.GetCompanies() {
+		out = append(out, AdminCompanyItem{
+			CompanyID: c.GetCompanyId(), Region: c.GetRegion(), LegalName: c.GetLegalName(), Kind: c.GetKind(),
+			VerificationStatus: c.GetVerificationStatus(), OwnerEmail: c.GetOwnerEmail(), CreatedAt: c.GetCreatedAt().AsTime(),
+		})
+	}
+	return out, nil
+}
+
+// AdminCompanyListEnvelope wraps the companies listed.
+type AdminCompanyListEnvelope struct {
+	Data []AdminCompanyItem `json:"data"`
+}
+
+const maxCompanyPage = 100
+
+// listCompanies godoc
+//
+//	@Summary		List companies and personal organizations
+//	@Description	The organizations of one region, or of every region when `region` is empty, newest first, with their verification status. `q` matches the legal name or the owner's email. Needs ORG_APPLY=grpc.
+//	@Tags			admin/companies
+//	@Produce		json
+//	@Security		AdminSessionCookie
+//	@Param			region	query		string	false	"uk, us, eu, africa or asia"
+//	@Param			q		query		string	false	"Legal name or owner email"
+//	@Param			status	query		string	false	"not_started, pending, verified or failed"
+//	@Param			kind	query		string	false	"business or individual"
+//	@Param			limit	query		int		false	"Page size (default 50, at most 100)"
+//	@Param			offset	query		int		false	"Rows to skip"
+//	@Success		200		{object}	identityhttp.AdminCompanyListEnvelope
+//	@Failure		400		{object}	apidoc.ErrorEnvelope
+//	@Router			/admin/companies [get]
+func (h *AdminHandler) listCompanies(w http.ResponseWriter, r *http.Request) {
+	lister, ok := h.Org.(CompanyLister)
+	if !ok {
+		response.Error(w, r, errUnavailable)
+		return
+	}
+	qs := r.URL.Query()
+	q := AdminCompanyQuery{
+		Query: strings.TrimSpace(qs.Get("q")), Status: qs.Get("status"), Kind: qs.Get("kind"),
+		Limit: parseLimit(qs.Get("limit"), defaultPageLimit, maxCompanyPage), Offset: parseLimit(qs.Get("offset"), 0, maxPageOffset),
+	}
+	if q.Status != "" && q.Status != "not_started" && q.Status != "pending" && q.Status != "verified" && q.Status != "failed" {
+		response.Error(w, r, apperror.New(apperror.CodeValidationError, "status must be not_started, pending, verified or failed"))
+		return
+	}
+	if q.Kind != "" && q.Kind != "business" && q.Kind != "individual" {
+		response.Error(w, r, apperror.New(apperror.CodeValidationError, "kind must be business or individual"))
+		return
+	}
+	regions := region.All()
+	if raw := qs.Get("region"); raw != "" {
+		reg, err := region.ParseRegion(raw)
+		if err != nil || reg == region.RegionGlobal {
+			response.Error(w, r, apperror.New(apperror.CodeValidationError, "region must be uk, us, eu, africa or asia"))
+			return
+		}
+		regions = []region.Region{reg}
+	}
+	// Each region answers its own first rows; the page is cut from the merged list.
+	per := AdminCompanyQuery{Query: q.Query, Status: q.Status, Kind: q.Kind, Limit: min(q.Offset+q.Limit, maxCompanyPage)}
+	if len(regions) == 1 {
+		per.Limit, per.Offset = q.Limit, q.Offset
+	}
+	var (
+		items   = []AdminCompanyItem{}
+		lastErr error
+		answers int
+	)
+	for _, reg := range regions {
+		rows, err := lister.ListCompanies(r.Context(), reg, per)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		answers++
+		items = append(items, rows...)
+	}
+	if answers == 0 && lastErr != nil {
+		response.Error(w, r, lastErr)
+		return
+	}
+	if len(regions) > 1 {
+		sort.SliceStable(items, func(i, j int) bool { return items[i].CreatedAt.After(items[j].CreatedAt) })
+		items = items[min(q.Offset, len(items)):]
+		if len(items) > q.Limit {
+			items = items[:q.Limit]
+		}
+	}
+	response.Success(w, r, http.StatusOK, items)
+}
+
+// CompanyVerifier is what an OrgReview may also do: verify an organization on a reviewer's own checks
+// (AdminOrgService.VerifyCompanyManually).
+type CompanyVerifier interface {
+	VerifyCompanyManually(ctx context.Context, companyID string, reg region.Region, reviewerID, note string) (string, error)
+}
+
+// VerifyCompanyManually implements CompanyVerifier over AdminOrgService.
+func (o *OrgGRPC) VerifyCompanyManually(ctx context.Context, companyID string, reg region.Region, reviewerID, note string) (string, error) {
+	resp, err := o.Client.VerifyCompanyManually(ctx, &orgv1.VerifyCompanyManuallyRequest{
+		CompanyId: companyID, Region: string(reg), ReviewerAdminId: reviewerID, Note: note,
+	})
+	if err != nil {
+		return "", grpcToAppError(err)
+	}
+	if resp.GetStatus() == orgv1.KybStatus_KYB_STATUS_VERIFIED {
+		return "verified", nil
+	}
+	return "failed", nil
+}
+
+// AdminVerifyCompanyRequest is the body of POST /admin/companies/{id}/verify.
+type AdminVerifyCompanyRequest struct {
+	Note string `json:"note"`
+}
+
+// AdminVerifyCompanyData is the answer of POST /admin/companies/{id}/verify.
+type AdminVerifyCompanyData struct {
+	CompanyID string `json:"company_id"`
+	Status    string `json:"status"`
+}
+
+// AdminVerifyCompanyEnvelope wraps AdminVerifyCompanyData.
+type AdminVerifyCompanyEnvelope struct {
+	Data AdminVerifyCompanyData `json:"data"`
+}
+
+// verifyCompany godoc
+//
+//	@Summary		Verify a company or individual by hand
+//	@Description	Verifies any organization that is not verified yet, whatever state its case is in, including one that never submitted details. The note says what was checked and is kept in the case history with the reviewer. A review item still open is closed. The company gets no email. Needs ORG_APPLY=grpc.
+//	@Tags			admin/companies
+//	@Accept			json
+//	@Produce		json
+//	@Security		AdminSessionCookie
+//	@Param			id		path		string								true	"Company ID"
+//	@Param			region	query		string								true	"Company region (uk, us, eu, africa, asia)"
+//	@Param			body	body		identityhttp.AdminVerifyCompanyRequest	true	"What was checked"
+//	@Success		200		{object}	identityhttp.AdminVerifyCompanyEnvelope
+//	@Failure		400		{object}	apidoc.ErrorEnvelope
+//	@Failure		404		{object}	apidoc.ErrorEnvelope
+//	@Failure		409		{object}	apidoc.ErrorEnvelope
+//	@Router			/admin/companies/{id}/verify [post]
+func (h *AdminHandler) verifyCompany(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if _, err := uuid.Parse(id); err != nil {
+		response.Error(w, r, apperror.New(apperror.CodeValidationError, "invalid company id"))
+		return
+	}
+	reg, err := region.ParseRegion(r.URL.Query().Get("region"))
+	if err != nil || reg == region.RegionGlobal {
+		response.Error(w, r, apperror.New(apperror.CodeValidationError, "region is required: uk, us, eu, africa or asia"))
+		return
+	}
+	var body AdminVerifyCompanyRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body); err != nil {
+		response.Error(w, r, apperror.InvalidBody(err))
+		return
+	}
+	body.Note = strings.TrimSpace(body.Note)
+	if body.Note == "" || utf8.RuneCountInString(body.Note) > 1000 {
+		response.Error(w, r, apperror.NewWithDetails(apperror.CodeValidationError, apperror.MsgInvalidRequest,
+			map[string]any{"fields": []map[string]string{{"path": "note", "message": "say what you checked, in at most 1000 characters"}}}))
+		return
+	}
+	reviewerID, _, _, ok := auth.AdminFromContext(r.Context())
+	if !ok {
+		response.Error(w, r, apperror.ErrUnauthorized)
+		return
+	}
+	v, ok := h.Org.(CompanyVerifier)
+	if !ok {
+		response.Error(w, r, errUnavailable)
+		return
+	}
+	status, err := v.VerifyCompanyManually(r.Context(), id, reg, reviewerID.String(), body.Note)
+	if err != nil {
+		response.Error(w, r, err)
+		return
+	}
+	h.audit(r, "company.verify_manually", "company", id, map[string]any{"region": string(reg), "note": body.Note})
+	response.Success(w, r, http.StatusOK, AdminVerifyCompanyData{CompanyID: id, Status: status})
 }

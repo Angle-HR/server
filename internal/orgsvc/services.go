@@ -68,6 +68,17 @@ func (k *kybReviewer) Review(
 	return svc.Review(ctx, companyID, reviewerID, approve, reason)
 }
 
+// ManualVerify implements KYBReviewer. A company with no case yet gets one carrying its own legal name.
+func (k *kybReviewer) ManualVerify(
+	ctx context.Context, reg region.Region, companyID, reviewerID, note, legalName string,
+) (*kyb.Record, error) {
+	svc, _, err := k.service(reg)
+	if err != nil {
+		return nil, err
+	}
+	return svc.ManualVerify(ctx, companyID, reviewerID, note, kyb.Record{LegalName: legalName})
+}
+
 // Status implements KYBReviewer.
 func (k *kybReviewer) Status(ctx context.Context, reg region.Region, companyID string) (*kyb.Record, error) {
 	_, store, err := k.service(reg)

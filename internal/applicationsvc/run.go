@@ -153,7 +153,13 @@ func Run() error {
 		log.Info("application events on: outbox relays running")
 	}
 
-	svcs := NewServices(ServicesDeps{Config: cfg, Router: router, Jobs: jobs, Redis: redisClient, Log: log})
+	names, closeNames, err := UserNamesFromEnv()
+	if err != nil {
+		return err
+	}
+	defer closeNames()
+
+	svcs := NewServices(ServicesDeps{Config: cfg, Router: router, Jobs: jobs, Redis: redisClient, Log: log, Names: names})
 
 	// Sessions: the monolith's manager over the same Redis, so the cookie it issued is accepted here.
 	sessions := session.NewManager(redisClient, session.ManagerConfig{

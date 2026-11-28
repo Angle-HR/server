@@ -40,6 +40,9 @@ type ServicesDeps struct {
 	Jobs   appjobs.JobSource
 	Redis  *goredis.Client
 	Log    *slog.Logger
+	// Names resolves who did what in a candidate's timeline and who wrote a note. Optional: without it
+	// the timeline has no names.
+	Names applications.UserNames
 }
 
 // NewServices builds the services the way the monolith does (internal/app/candidate.go), over d.Jobs.
@@ -101,6 +104,7 @@ func NewServices(d ServicesDeps) *Services {
 			Jobs:      jobs,
 			Hasher:    hasher,
 			NoticeURL: noticeURL(config.NormalizePublicAPIURL(d.Config.PublicAPIURL)),
+			Names:     d.Names,
 		}
 		if files, ferr := d.Router.Blob(reg); ferr == nil {
 			svc.Files = files

@@ -104,7 +104,8 @@ VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, NULLIF($5, '')::uuid, $6, $7, $8
 	})
 }
 
-// queueWith writes a message that goes with another change, without the daily limits.
+// queueWith writes a message that goes with another change, without the daily limits. The event says it
+// carries a calendar event only when it does: an interview invite does, a signature confirmation does not.
 func queueWith(ctx context.Context, tx pgx.Tx, tenantID, actorID string, msg *applications.NewMessage) error {
 	if msg == nil {
 		return nil
@@ -113,7 +114,7 @@ func queueWith(ctx context.Context, tx pgx.Tx, tenantID, actorID string, msg *ap
 	if err != nil {
 		return err
 	}
-	return insertEvent(ctx, tx, tenantID, msg.JobID, msg.AppID, actorID, applications.EventMessage, map[string]any{"message_id": out.ID, "calendar": true})
+	return insertEvent(ctx, tx, tenantID, msg.JobID, msg.AppID, actorID, applications.EventMessage, map[string]any{"message_id": out.ID, "calendar": msg.ICS != ""})
 }
 
 // SaveInterview implements applications.InterviewStore.

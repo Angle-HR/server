@@ -430,20 +430,24 @@ func (h *ProductOnboardingHandler) putAddress(w http.ResponseWriter, r *http.Req
 	}
 	var req productAddressBody
 	if err := decodeJSON(r, &req); err != nil {
+		logAddressRejected(r, "decode_body", err, &req)
 		response.Error(w, r, apperror.InvalidBody(err))
 		return
 	}
 	if err := h.validate.Struct(req); err != nil {
+		logAddressRejected(r, "struct_validation", err, &req)
 		response.Error(w, r, validationError(err))
 		return
 	}
 	if err := requireFormattedAddress(req.EntryMode, req.FormattedAddress); err != nil {
+		logAddressRejected(r, "formatted_address_required", err, &req)
 		response.Error(w, r, err)
 		return
 	}
 	if err := cleanAddressFields(
 		&req.Line1, req.Line2, &req.City, &req.StateOrCounty, &req.PostCode, req.EntryMode == "manual",
 	); err != nil {
+		logAddressRejected(r, "clean_fields", err, &req)
 		response.Error(w, r, err)
 		return
 	}
@@ -451,6 +455,7 @@ func (h *ProductOnboardingHandler) putAddress(w http.ResponseWriter, r *http.Req
 	ctx := r.Context()
 	data, err := h.saveAddress(ctx, userID, reg, &req)
 	if err != nil {
+		logAddressRejected(r, "save_address", err, &req)
 		response.Error(w, r, err)
 		return
 	}
@@ -459,6 +464,29 @@ func (h *ProductOnboardingHandler) putAddress(w http.ResponseWriter, r *http.Req
 		return
 	}
 	response.Success(w, r, http.StatusOK, data)
+}
+
+// logAddressRejected records which putAddress check failed. It logs the stage, the error and the shape of the
+// request (mode and field lengths) but never the address text itself.
+func logAddressRejected(r *http.Request, stage string, err error, req *productAddressBody) {
+	var appErr *apperror.AppError
+	code := ""
+	if errors.As(err, &appErr) {
+		code = appErr.Code
+	}
+	slog.WarnContext(r.Context(), "put address rejected",
+		"stage", stage,
+		"error", err,
+		"code", code,
+		"entry_mode", req.EntryMode,
+		"country_id", req.CountryID,
+		"line_1_len", len(req.Line1),
+		"city_len", len(req.City),
+		"state_len", len(req.StateOrCounty),
+		"post_code_len", len(req.PostCode),
+		"has_formatted_address", req.FormattedAddress != nil && *req.FormattedAddress != "",
+		"identification_keys", len(req.Identification),
+	)
 }
 
 // moveToCountryRegion migrates a still-global account into the region that serves
@@ -536,6 +564,7 @@ func (h *ProductOnboardingHandler) saveAddress(
 	completed, currentStep, err := h.persistAddress(ctx, pool, reg, userID, countryID, &req, identificationPayload, binNumber)
 	if err != nil {
 		if isBadInputDBError(err) {
+			slog.WarnContext(ctx, "save address: database rejected address", "error", err)
 			return ProductAddressData{}, invalidAddressError("line_1")
 		}
 		return ProductAddressData{}, err

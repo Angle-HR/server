@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -191,6 +192,10 @@ func (c *Coordinator) Move(ctx context.Context, userID uuid.UUID, target region.
 			}
 			continue
 		case done.State == StateCompensated:
+			// LastError is stored as text, so a cause callers act on is recognised by its message.
+			if strings.Contains(done.LastError, ErrEmailInRegion.Error()) {
+				return region.RegionUnknown, fmt.Errorf("%w (%w): %s", ErrCompensated, ErrEmailInRegion, done.LastError)
+			}
 			return region.RegionUnknown, fmt.Errorf("%w: %s", ErrCompensated, done.LastError)
 		}
 		// Another worker holds it: wait for it to finish.

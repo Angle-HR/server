@@ -8,9 +8,14 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/Angle-HR/server/internal/region"
 )
+
+// ErrEmailInRegion: the target region already holds a different account with this email, so the move cannot copy
+// the user there. Retrying will not help; the stale regional account has to be dealt with first.
+var ErrEmailInRegion = errors.New("regionsaga: another account with this email already exists in the target region")
 
 // ErrNotPending: the user is neither in the holding area nor registered in the target region.
 var ErrNotPending = errors.New("regionsaga: the account is not waiting in the global holding area")
@@ -104,6 +109,10 @@ func (i *IdentitySide) Prepare(ctx context.Context, userID uuid.UUID, target reg
 		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING`,
 		u.ID, u.Email, u.PasswordHash, u.EmailVerifiedAt, u.AccountType, u.LegalFullName)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "users_email_key" {
+			return false, Permanent{fmt.Errorf("identity: copy user to %s: %w", target, ErrEmailInRegion)}
+		}
 		return false, fmt.Errorf("identity: copy user to %s: %w", target, err)
 	}
 	return tag.RowsAffected() == 0, nil

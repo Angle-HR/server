@@ -29,6 +29,7 @@ import (
 	"github.com/Angle-HR/server/internal/query"
 	"github.com/Angle-HR/server/internal/queue"
 	"github.com/Angle-HR/server/internal/region"
+	"github.com/Angle-HR/server/internal/regionsaga"
 	"github.com/Angle-HR/server/internal/session"
 	"github.com/Angle-HR/server/pkg/apperror"
 	"github.com/Angle-HR/server/pkg/besteffort"
@@ -501,6 +502,10 @@ func (h *ProductOnboardingHandler) moveToCountryRegion(
 	}
 	newReg, err := moveUser(ctx, h.Mover, h.Router, h.GlobalDB, userID, target)
 	if err != nil {
+		if errors.Is(err, regionsaga.ErrEmailInRegion) {
+			slog.Warn("move account to country region: email already in target region", "user_id", userID, "region", target)
+			return region.RegionUnknown, apperror.New(apperror.CodeEmailAlreadyRegistered, apperror.MsgEmailAlreadyRegistered)
+		}
 		return region.RegionUnknown, fmt.Errorf("move account to country region: %w", err)
 	}
 	return newReg, nil

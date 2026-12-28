@@ -14,6 +14,7 @@ import (
 
 	"github.com/Angle-HR/server/internal/hiring/apphttp"
 	"github.com/Angle-HR/server/internal/session"
+	"github.com/Angle-HR/server/pkg/errreport"
 	"github.com/Angle-HR/server/pkg/logger"
 )
 
@@ -56,6 +57,7 @@ func NewRouter(d HTTPDeps) http.Handler {
 	r.Use(chimiddleware.RealIP)
 	r.Use(logger.RequestLogger(d.Log))
 	r.Use(chimiddleware.Recoverer)
+	r.Use(errreport.Panics)
 	if len(d.CORSAllowedOrigins) > 0 {
 		r.Use(cors.Handler(cors.Options{
 			AllowedOrigins:   slices.Clone(d.CORSAllowedOrigins),

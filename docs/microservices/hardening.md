@@ -50,6 +50,11 @@ and no bodies of its own, and its rate limiter peeks at the JSON `email` of auth
 **Operate.** Keep `LOG_LEVEL=info` in production; debug is for development. If a new route carries secrets under a path
 not matched above, add a marker to `sensitivePathMarkers` in `pkg/logger/middleware.go`.
 
+**Error reports.** With `ERROR_DSN` set, everything a service logs at error level, request panics and the reason a
+program stopped also go to GlitchTip (`pkg/errreport`). A report holds the log message, the cleaned error text, the stack,
+and only the attributes in `tagKeys`. Request bodies, addresses, emails and user ids are never sent. The same error is
+sent at most once every 10 minutes per process. `ERROR_RELEASE` (optional) names the version.
+
 ## 3. Notifications
 
 **Retention.** The stream that carries email requests holds recipient addresses and one-time codes. A reference design

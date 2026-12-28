@@ -22,6 +22,7 @@ import (
 	"github.com/Angle-HR/server/internal/hiring/orgclient"
 	"github.com/Angle-HR/server/internal/hiringsvc"
 	"github.com/Angle-HR/server/pkg/db"
+	"github.com/Angle-HR/server/pkg/errreport"
 	"github.com/Angle-HR/server/pkg/events/outbox"
 	"github.com/Angle-HR/server/pkg/logger"
 )
@@ -30,6 +31,7 @@ func main() {
 	log.SetFlags(0)
 	if err := run(); err != nil {
 		log.Print(err)
+		errreport.Exit(err)
 		os.Exit(1)
 	}
 }

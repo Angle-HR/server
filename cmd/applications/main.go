@@ -7,12 +7,14 @@ import (
 	"os"
 
 	"github.com/Angle-HR/server/internal/applicationsvc"
+	"github.com/Angle-HR/server/pkg/errreport"
 )
 
 func main() {
 	log.SetFlags(0)
 	if err := applicationsvc.Run(); err != nil {
 		log.Print(err)
+		errreport.Exit(err)
 		os.Exit(1)
 	}
 }

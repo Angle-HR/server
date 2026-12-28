@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/Angle-HR/server/pkg/apperror"
+	"github.com/Angle-HR/server/pkg/errreport"
 )
 
 // Envelope is the top-level JSON shape for every API response.
@@ -88,6 +89,7 @@ func logInternalError(r *http.Request, err error, status int, code string) {
 		attrs = append(attrs,
 			"method", r.Method,
 			"path", r.URL.Path,
+			"route", errreport.Route(r),
 			"request_id", middleware.GetReqID(r.Context()),
 		)
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/Angle-HR/server/internal/bff"
+	"github.com/Angle-HR/server/pkg/errreport"
 )
 
 func main() {
@@ -16,6 +17,7 @@ func main() {
 	}
 	if err := bff.Run(cfg); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		errreport.Exit(err)
 		os.Exit(1)
 	}
 }

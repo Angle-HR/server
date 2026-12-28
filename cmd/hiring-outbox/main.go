@@ -20,6 +20,7 @@ import (
 	"github.com/Angle-HR/server/internal/hiring/outbox"
 	"github.com/Angle-HR/server/internal/mailer"
 	"github.com/Angle-HR/server/internal/notifications"
+	"github.com/Angle-HR/server/pkg/errreport"
 	natsbus "github.com/Angle-HR/server/pkg/events/nats"
 	"github.com/Angle-HR/server/pkg/logger"
 )
@@ -28,6 +29,7 @@ func main() {
 	log.SetFlags(0)
 	if err := run(); err != nil {
 		log.Print(err)
+		errreport.Exit(err)
 		os.Exit(1)
 	}
 }

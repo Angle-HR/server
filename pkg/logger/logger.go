@@ -6,12 +6,14 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+
+	"github.com/Angle-HR/server/pkg/errreport"
 )
 
 // New returns a logger configured for appEnv and level.
 // level is one of debug, info, warn, error (case-insensitive).
 // When level is empty, development defaults to debug and all other envs to info.
-// The returned logger is also installed as slog.Default.
+// The returned logger is also installed as slog.Default. Errors it logs are also reported when ERROR_DSN is set.
 func New(appEnv, level string) *slog.Logger {
 	lvl, err := ParseLevel(level, appEnv)
 	if err != nil {
@@ -30,8 +32,11 @@ func New(appEnv, level string) *slog.Logger {
 		handler = slog.NewJSONHandler(os.Stdout, opts)
 	}
 
-	log := slog.New(handler)
+	log := slog.New(errreport.Wrap(handler))
 	slog.SetDefault(log)
+	if err := errreport.Start(appEnv); err != nil {
+		log.Warn("error reporting is off", "error", err)
+	}
 	return log
 }
 

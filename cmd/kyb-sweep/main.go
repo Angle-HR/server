@@ -19,6 +19,7 @@ import (
 	"github.com/Angle-HR/server/internal/kyb/kybstore"
 	"github.com/Angle-HR/server/internal/queue"
 	"github.com/Angle-HR/server/pkg/db"
+	"github.com/Angle-HR/server/pkg/errreport"
 	"github.com/Angle-HR/server/pkg/logger"
 )
 
@@ -26,6 +27,7 @@ func main() {
 	log.SetFlags(0)
 	if err := run(); err != nil {
 		log.Print(err)
+		errreport.Exit(err)
 		os.Exit(1)
 	}
 }

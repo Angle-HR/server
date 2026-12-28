@@ -18,6 +18,7 @@ import (
 	"github.com/Angle-HR/server/internal/hiring/appstore"
 	"github.com/Angle-HR/server/internal/hiring/jobsource"
 	"github.com/Angle-HR/server/internal/hiring/uploads"
+	"github.com/Angle-HR/server/pkg/errreport"
 	"github.com/Angle-HR/server/pkg/logger"
 )
 
@@ -25,6 +26,7 @@ func main() {
 	log.SetFlags(0)
 	if err := run(); err != nil {
 		log.Print(err)
+		errreport.Exit(err)
 		os.Exit(1)
 	}
 }

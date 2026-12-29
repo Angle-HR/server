@@ -172,7 +172,7 @@ func (h *Handler) presign(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// clientIP is the caller's address as the RealIP middleware left it in RemoteAddr.
+// clientIP is the caller's address as the realip middleware left it in RemoteAddr.
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

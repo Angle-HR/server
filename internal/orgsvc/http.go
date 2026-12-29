@@ -16,6 +16,7 @@ import (
 	"github.com/Angle-HR/server/internal/session"
 	"github.com/Angle-HR/server/pkg/errreport"
 	"github.com/Angle-HR/server/pkg/logger"
+	"github.com/Angle-HR/server/pkg/realip"
 )
 
 const (
@@ -50,7 +51,7 @@ func NewRouter(d HTTPDeps) http.Handler {
 		})
 	})
 	r.Use(chimiddleware.RequestID)
-	r.Use(chimiddleware.RealIP)
+	r.Use(realip.Middleware)
 	r.Use(logger.RequestLogger(d.Log))
 	r.Use(chimiddleware.Recoverer)
 	r.Use(errreport.Panics)

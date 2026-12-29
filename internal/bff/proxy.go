@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/Angle-HR/server/pkg/apperror"
+	"github.com/Angle-HR/server/pkg/realip"
 )
 
 // NewProxy builds the reverse proxy to the upstream. Paths are preserved, bodies and responses stream
@@ -47,6 +48,9 @@ func NewProxy(cfg Config, upstream *url.URL, m *Metrics) http.Handler {
 				chain = prior + ", " + peerStr
 			}
 			out.Header.Set("X-Forwarded-For", chain)
+			// The services take the caller's address from this header alone, so it is always ours, never the caller's.
+			out.Header.Set(realip.Header, ClientIP(in, cfg.TrustedProxies))
+			out.Header.Del("True-Client-IP")
 			proto := "http"
 			if in.TLS != nil {
 				proto = "https"

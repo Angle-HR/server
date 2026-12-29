@@ -17,7 +17,8 @@ check -> per-IP global rate limit -> per-class rate limits -> `SessionValidator`
 - **Proxy**: paths preserved, bodies/responses streamed (`FlushInterval -1`, so SSE works; WebSocket upgrades
   are handled by `httputil`; the monolith currently uses neither). Hop-by-hop headers stripped by the stdlib.
   `Cookie`, `Set-Cookie`, `Authorization`, `X-CSRF-Token` pass untouched. `X-Forwarded-For/Host/Proto` rebuilt;
-  inbound values are trusted only from `TRUSTED_PROXY_CIDRS`. Upstream `Access-Control-*` and security headers
+  inbound values are trusted only from `TRUSTED_PROXY_CIDRS`. `X-Real-IP` is always overwritten with the resolved
+  client IP and `True-Client-IP` is dropped; the services read the address from `X-Real-IP` only (`pkg/realip`). Upstream `Access-Control-*` and security headers
   are dropped so the BFF's are the only ones. Upstream failure -> 502/504 error envelope.
 - **Request id**: inbound `X-Request-Id` kept if `[A-Za-z0-9._-]{1,128}`, else generated; sent upstream and
   returned; appears in error `meta.request_id`.

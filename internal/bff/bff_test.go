@@ -99,6 +99,7 @@ func TestProxyHeadersCookiesAndRequestID(t *testing.T) {
 	resp := do(t, "POST", f.edge.URL+"/api/v1/things?x=1", `{"a":1}`, map[string]string{
 		"Cookie": "sid=in", "Authorization": "Bearer t", "X-CSRF-Token": "c", "Connection": "X-Drop", "X-Drop": "1",
 		"X-Forwarded-For": "6.6.6.6", "X-Openhr-Subject": "spoof",
+		"X-Real-IP": "6.6.6.6", "True-Client-IP": "6.6.6.6",
 	})
 	if resp.StatusCode != 200 {
 		t.Fatal(resp.StatusCode)
@@ -118,6 +119,12 @@ func TestProxyHeadersCookiesAndRequestID(t *testing.T) {
 	}
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "127.0.0.1" { // peer untrusted: client XFF discarded
 		t.Errorf("xff %q", xff)
+	}
+	if ip := r.Header.Values("X-Real-IP"); len(ip) != 1 || ip[0] != "127.0.0.1" {
+		t.Errorf("X-Real-IP %q: the caller's value must be replaced", ip)
+	}
+	if ip := r.Header.Get("True-Client-IP"); ip != "" {
+		t.Errorf("spoofed True-Client-IP leaked: %q", ip)
 	}
 	if r.Header.Get("X-Forwarded-Host") == "" || r.Header.Get("X-Forwarded-Proto") != "http" {
 		t.Errorf("forwarded host/proto: %v", r.Header)
@@ -287,6 +294,13 @@ func TestGlobalLimitAndTrustedProxy(t *testing.T) {
 	}
 	if got := f.lastReq.Header.Get("X-Forwarded-For"); got != "8.8.8.8, 127.0.0.1" {
 		t.Errorf("forwarded chain %q", got)
+	}
+	// Entries left of the first untrusted hop are the caller's own, so they must not become the client address.
+	if get("6.6.6.6, 7.7.7.7") != 200 {
+		t.Error("a new client IP must have its own bucket")
+	}
+	if got := f.lastReq.Header.Get("X-Real-IP"); got != "7.7.7.7" {
+		t.Errorf("X-Real-IP %q, want 7.7.7.7", got)
 	}
 
 	// untrusted peer: XFF is ignored, so spoofing different values cannot dodge the limit

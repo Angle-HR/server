@@ -2,8 +2,10 @@ package apphttp
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -80,31 +82,63 @@ func (h *Handler) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, applications.MaxAttachmentBytes+(64<<10))
-	if err := r.ParseMultipartForm(1 << 20); err != nil {
+	name, data, ok := readUpload(w, r, applications.MaxAttachmentBytes)
+	if !ok {
+		return
+	}
+	out, err := svc.UploadAttachment(r.Context(), c, jobID(r), appID(r), name, data)
+	finish(w, r, http.StatusCreated, out, err)
+}
+
+// Uploads get longer than other requests (the server's 15 seconds): a slow connection has to send the file, and then it
+// is scanned and converted.
+const (
+	uploadReadTime  = 60 * time.Second
+	uploadWriteTime = 35 * time.Second
+)
+
+// readUpload reads the file part of a multipart form, and answers the request when it cannot. The file is held in memory
+// only: nothing that is not scanned is written to disk.
+func readUpload(w http.ResponseWriter, r *http.Request, max int64) (name string, data []byte, ok bool) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(uploadReadTime)) // not every writer can (tests): the server's own limits stay
+	_ = rc.SetWriteDeadline(time.Now().Add(uploadReadTime + uploadWriteTime))
+	r.Body = http.MaxBytesReader(w, r.Body, max+(64<<10))
+	fail := func(err error) (string, []byte, bool) {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
-			response.Error(w, r, apperror.New(apperror.CodePayloadTooLarge, "the file is larger than 5 MB"))
+			err = apperror.New(apperror.CodePayloadTooLarge, fmt.Sprintf("the file is larger than %d MB", max>>20))
 		} else {
-			response.Error(w, r, apperror.InvalidBody(err))
+			err = apperror.InvalidBody(err)
 		}
-		return
+		response.Error(w, r, err)
+		return "", nil, false
 	}
-	defer func() { _ = r.MultipartForm.RemoveAll() }()
-	f, hdr, err := r.FormFile("file")
+	form, err := r.MultipartReader()
 	if err != nil {
-		response.Error(w, r, apperror.NewWithDetails(apperror.CodeValidationError, "some fields need attention",
-			map[string]any{"fields": []map[string]string{{"path": "file", "message": "send the file in a form part named file"}}}))
-		return
+		return fail(err)
 	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, applications.MaxAttachmentBytes+1))
-	if err != nil {
-		response.Error(w, r, apperror.InvalidBody(err))
-		return
+	for {
+		part, err := form.NextPart()
+		if errors.Is(err, io.EOF) {
+			response.Error(w, r, apperror.NewWithDetails(apperror.CodeValidationError, "some fields need attention",
+				map[string]any{"fields": []map[string]string{{"path": "file", "message": "send the file in a form part named file"}}}))
+			return "", nil, false
+		}
+		if err != nil {
+			return fail(err)
+		}
+		if part.FormName() != "file" || part.FileName() == "" {
+			continue
+		}
+		if data, err = io.ReadAll(io.LimitReader(part, max+1)); err != nil {
+			return fail(err)
+		}
+		if int64(len(data)) > max {
+			return fail(&http.MaxBytesError{Limit: max})
+		}
+		return part.FileName(), data, true
 	}
-	out, err := svc.UploadAttachment(r.Context(), c, jobID(r), appID(r), hdr.Filename, data)
-	finish(w, r, http.StatusCreated, out, err)
 }
 
 // deleteAttachment godoc

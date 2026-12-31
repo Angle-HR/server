@@ -73,7 +73,12 @@ SELECT a.id::text, a.job_id::text,
        (COALESCE((SELECT array_agg(o.pdf_key ORDER BY o.id) FROM hiring.app_offers o
                   WHERE o.application_id = a.id AND o.tenant_id = a.tenant_id AND o.pdf_key <> ''), '{}')
         || COALESCE((SELECT array_agg(t.object_key ORDER BY t.id) FROM hiring.app_message_attachments t
-                  WHERE t.application_id = a.id AND t.tenant_id = a.tenant_id), '{}'))::text[]
+                  WHERE t.application_id = a.id AND t.tenant_id = a.tenant_id), '{}')
+        || COALESCE((SELECT array_agg(c.object_key ORDER BY c.id) FROM hiring.app_offer_files c
+                  WHERE c.application_id = a.id AND c.tenant_id = a.tenant_id), '{}')
+        -- The PDF of a contract, made when it is downloaded. Deleting one that was never made is fine.
+        || COALESCE((SELECT array_agg('offers/' || p.tenant_id || '/' || p.id || '/contract.pdf' ORDER BY p.id) FROM hiring.app_offers p
+                  WHERE p.application_id = a.id AND p.tenant_id = a.tenant_id), '{}'))::text[]
 FROM hiring.applications a
 WHERE a.tenant_id = $1::uuid AND a.retention_until < $2
 ORDER BY a.retention_until, a.id

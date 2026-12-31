@@ -27,14 +27,19 @@ func (s *Store) AddAttachment(ctx context.Context, tenantID, jobID, appID, actor
 		if waiting >= applications.MaxUnsentAttachments {
 			return applications.ErrTooManyAttachments
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO hiring.app_message_attachments (id, tenant_id, job_id, application_id, uploaded_by, filename, content_type, size, sha256, object_key)
-VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, NULLIF($5, '')::uuid, $6, $7, $8, $9, $10)`,
-			a.ID, tenantID, jobID, appID, actorID, a.Filename, a.ContentType, a.Size, a.SHA256, a.ObjectKey)
-		if err != nil {
-			return fmt.Errorf("appstore: save attachment: %w", err)
-		}
-		return nil
+		return insertAttachment(ctx, tx, tenantID, jobID, appID, actorID, "", a)
 	})
+}
+
+// insertAttachment writes the row of a stored file, on a message or, with messageID empty, waiting for one.
+func insertAttachment(ctx context.Context, tx pgx.Tx, tenantID, jobID, appID, actorID, messageID string, a *applications.Attachment) error {
+	_, err := tx.Exec(ctx, `INSERT INTO hiring.app_message_attachments (id, tenant_id, job_id, application_id, uploaded_by, filename, content_type, size, sha256, object_key, message_id)
+VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, NULLIF($5, '')::uuid, $6, $7, $8, $9, $10, NULLIF($11, '')::uuid)`,
+		a.ID, tenantID, jobID, appID, actorID, a.Filename, a.ContentType, a.Size, a.SHA256, a.ObjectKey, messageID)
+	if err != nil {
+		return fmt.Errorf("appstore: save attachment: %w", err)
+	}
+	return nil
 }
 
 // UnsentAttachments implements applications.AttachmentStore.

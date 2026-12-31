@@ -78,6 +78,7 @@ var deleteSQL = []string{
 	`DELETE FROM hiring.reapply_blocks WHERE tenant_id = $1::uuid`,
 	`DELETE FROM hiring.job_applicant_counts WHERE tenant_id = $1::uuid`,
 	`DELETE FROM hiring.app_message_attachments WHERE tenant_id = $1::uuid`,
+	`DELETE FROM hiring.app_offer_files WHERE tenant_id = $1::uuid`,
 	`DELETE FROM hiring.app_offer_events WHERE tenant_id = $1::uuid`,
 	`DELETE FROM hiring.app_offers WHERE tenant_id = $1::uuid`,
 	`DELETE FROM hiring.app_offer_templates WHERE tenant_id = $1::uuid`,
@@ -196,8 +197,13 @@ func (h *Handler) handleReactivated(ctx context.Context, e events.Event) error {
 	})(ctx, e)
 }
 
-// fileRefs lists the company's uploaded files.
-const fileRefsSQL = `SELECT id::text, job_id::text FROM hiring.application_files WHERE tenant_id = $1::uuid`
+// fileRefs lists the company's uploaded files, and the keys of its offers' PDFs and the files on its emails.
+const fileRefsSQL = `
+SELECT id::text, job_id::text, '' FROM hiring.application_files WHERE tenant_id = $1::uuid
+UNION ALL SELECT '', '', object_key FROM hiring.app_offer_files WHERE tenant_id = $1::uuid
+UNION ALL SELECT '', '', object_key FROM hiring.app_message_attachments WHERE tenant_id = $1::uuid
+UNION ALL SELECT '', '', pdf_key FROM hiring.app_offers WHERE tenant_id = $1::uuid AND pdf_key <> ''
+UNION ALL SELECT '', '', 'offers/' || tenant_id || '/' || id || '/contract.pdf' FROM hiring.app_offers WHERE tenant_id = $1::uuid`
 
 type beginner interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
@@ -216,35 +222,36 @@ func (h *Handler) deleteObjects(ctx context.Context, db beginner, p Payload) err
 	if err != nil {
 		return fmt.Errorf("companydeletion: list files: %w", err)
 	}
-	type ref struct{ id, job string }
-	var refs []ref
+	var keys []string
 	for rows.Next() {
-		var r ref
-		if err = rows.Scan(&r.id, &r.job); err != nil {
+		var id, job, key string
+		if err = rows.Scan(&id, &job, &key); err != nil {
 			rows.Close()
 			return fmt.Errorf("companydeletion: scan file: %w", err)
 		}
-		refs = append(refs, r)
+		if key != "" {
+			keys = append(keys, key)
+		} else {
+			keys = append(keys, uploads.FinalKey(p.CompanyID, job, id), uploads.StagingKey(p.CompanyID, job, id))
+		}
 	}
 	rows.Close()
 	if err = rows.Err(); err != nil {
 		return fmt.Errorf("companydeletion: list files: %w", err)
 	}
-	if len(refs) == 0 {
+	if len(keys) == 0 {
 		return nil
 	}
 	if h.Storage == nil {
-		return fmt.Errorf("companydeletion: %d files to delete in %q but no storage is configured", len(refs), p.Region)
+		return fmt.Errorf("companydeletion: %d objects to delete in %q but no storage is configured", len(keys), p.Region)
 	}
 	st, err := h.Storage(p.Region)
 	if err != nil {
 		return fmt.Errorf("companydeletion: storage for %q: %w", p.Region, err)
 	}
-	for _, r := range refs {
-		for _, key := range []string{uploads.FinalKey(p.CompanyID, r.job, r.id), uploads.StagingKey(p.CompanyID, r.job, r.id)} {
-			if err = st.Delete(ctx, key); err != nil {
-				return fmt.Errorf("companydeletion: delete object %s: %w", key, err)
-			}
+	for _, key := range keys {
+		if err = st.Delete(ctx, key); err != nil {
+			return fmt.Errorf("companydeletion: delete object %s: %w", key, err)
 		}
 	}
 	return nil

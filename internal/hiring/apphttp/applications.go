@@ -143,6 +143,18 @@ func applicationsError(err error) error {
 	case errors.Is(err, applications.ErrInfected):
 		return apperror.NewWithDetails(apperror.CodeValidationError, "some fields need attention",
 			map[string]any{"fields": []map[string]string{{"path": "file", "message": "the file did not pass the malware scan"}}})
+	case errors.Is(err, applications.ErrUnreadableFile):
+		return apperror.NewWithDetails(apperror.CodeValidationError, "some fields need attention",
+			map[string]any{"fields": []map[string]string{{"path": "file", "message": "this file cannot be read; it may be damaged, password protected or over 100 pages"}}})
+	case errors.Is(err, applications.ErrActiveFile):
+		return apperror.NewWithDetails(apperror.CodeValidationError, "some fields need attention",
+			map[string]any{"fields": []map[string]string{{"path": "file", "message": "this PDF has scripts, attached files or actions in it; save it as a plain PDF and try again"}}})
+	case errors.Is(err, applications.ErrFilesBusy):
+		return apperror.New(apperror.CodeServiceUnavailable, "many files are being checked right now; try again in a minute")
+	case errors.Is(err, applications.ErrNoWord):
+		return apperror.New(apperror.CodeServiceUnavailable, "Word files cannot be converted right now; upload a PDF")
+	case errors.Is(err, applications.ErrTooManyFiles):
+		reason, msg = "too_many_files", "this offer has had 20 files; discard it and start again"
 	case errors.Is(err, applications.ErrTooManyAttachments):
 		reason, msg = "too_many_attachments", "ten files are already waiting on this application; send or remove some first"
 	case errors.Is(err, applications.ErrNoAttachments):

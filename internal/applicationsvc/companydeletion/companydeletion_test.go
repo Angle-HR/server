@@ -3,6 +3,8 @@ package companydeletion
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -98,17 +100,31 @@ func TestDeletesOneCompanyOnly(t *testing.T) {
 	seed(t, db, coA, jobA, appA)
 	seed(t, db, coB, jobB, appB)
 
+	mine, other := "offers/"+coA+"/o/files/f.pdf", "offers/"+coB+"/o/files/f.pdf"
+	for co, file := range map[string][2]string{coA: {appA, mine}, coB: {appB, other}} {
+		if err := st.Put(context.Background(), file[1], strings.NewReader("pdf"), 3, "application/pdf"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(context.Background(), `INSERT INTO hiring.app_offer_files (id, tenant_id, application_id, filename, size, pages, sha256, object_key)
+			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'f.pdf', 3, 1, 'abc', $3)`, co, file[0], file[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	e := ev(t, Type, Payload{CompanyID: coA, Region: "uk", Reason: "closed by owner"})
 	if err := h.Handle(context.Background(), e); err != nil {
 		t.Fatal(err)
 	}
-	for _, tbl := range []string{"hiring.applications", "hiring.application_files", "hiring.job_applicant_counts"} {
+	for _, tbl := range []string{"hiring.applications", "hiring.application_files", "hiring.app_offer_files", "hiring.job_applicant_counts"} {
 		if n := count(t, db, coA, tbl); n != 0 {
 			t.Errorf("%s of the deleted company: %d rows left", tbl, n)
 		}
 		if n := count(t, db, coB, tbl); n != 1 {
 			t.Errorf("%s of the other company: %d rows, want 1", tbl, n)
 		}
+	}
+	if keys := st.Keys(); !slices.Equal(keys, []string{other}) {
+		t.Errorf("contracts left = %v", keys)
 	}
 	if n := count(t, db, coA, "hiring.app_audit_events"); n != 1 {
 		t.Errorf("audit rows are kept: %d", n)

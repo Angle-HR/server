@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
 
 	"github.com/Angle-HR/server/pkg/platform/blob"
@@ -84,4 +86,11 @@ func (s *Store) PresignPut(_ context.Context, key string, opts blob.PutOptions) 
 // PresignGet returns a memory: URL.
 func (s *Store) PresignGet(_ context.Context, key string, _ blob.GetOptions) (string, error) {
 	return "memory:get/" + url.PathEscape(key), nil
+}
+
+// Keys lists the objects in the store, in order.
+func (s *Store) Keys() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Sorted(maps.Keys(s.objects))
 }

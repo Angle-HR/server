@@ -10,6 +10,7 @@
 #   split                                                              -> all seven services
 #   web                                                                -> ../client and ../admin frontends
 #   clamav                                                             -> ClamAV daemon (~1.2 GB RAM)
+#   gotenberg                                                          -> Word to PDF converter (LibreOffice)
 # A profile whose cmd/<service> does not exist yet fails only when you ask for it; `up` without it is unaffected.
 #
 # Conventions: HTTP :8080 with /healthz (liveness) and /readyz (readiness); gRPC :9090 on the internal network only.
@@ -241,6 +242,7 @@ services:
       <<: *service-env
       SERVICE_NAME: applications
       CLAMAV_ADDR: ${CLAMAV_ADDR:-}   # set to clamav:3310 when running the clamav profile
+      GOTENBERG_URL: ${GOTENBERG_URL:-}   # set to http://gotenberg:3000 when running the gotenberg profile
       # Where the service learns about jobs: db (hiring tables through internal/hiring/jobsource) or events.
       APPLICATIONS_JOBSOURCE: ${APPLICATIONS_JOBSOURCE:-db}
       # applications.application.* events through the outbox (relayed to NATS_URL by this service).
@@ -429,6 +431,22 @@ services:
       start_period: 120s
     restart: unless-stopped
     mem_limit: 1536m
+
+  # Turns uploaded Word contracts into PDFs. The files are untrusted: when deployed it needs no way out to the internet.
+  gotenberg:
+    image: ${GOTENBERG_IMAGE:-gotenberg/gotenberg:9.19.1}
+    profiles: [gotenberg]
+    command: ["gotenberg", "--api-timeout=25s", "--chromium-disable-routes=true"]
+    networks:
+      - anglehr_net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+    mem_limit: 1024m
 
 volumes:
   nats_data:

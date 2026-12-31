@@ -36,6 +36,10 @@ type (
 	OfferEventsEnvelope struct {
 		Data []applications.OfferEvent `json:"data"`
 	}
+	// ContractFileEnvelope is an uploaded contract.
+	ContractFileEnvelope struct {
+		Data applications.ContractFile `json:"data"`
+	}
 	// PublicOfferEnvelope is an offer as the candidate sees it.
 	PublicOfferEnvelope struct {
 		Data applications.PublicOffer `json:"data"`
@@ -47,6 +51,7 @@ func (h *Handler) registerOfferJobRoutes(r chi.Router) {
 	r.Post("/applications/{app_id}/offers", h.createOffer)
 	r.Patch("/applications/{app_id}/offers/{offer_id}", h.updateOffer)
 	r.Delete("/applications/{app_id}/offers/{offer_id}", h.deleteOffer)
+	r.Post("/applications/{app_id}/offers/{offer_id}/file", h.uploadOfferFile)
 	r.Post("/applications/{app_id}/offers/{offer_id}/send", h.sendOffer)
 	r.Post("/applications/{app_id}/offers/{offer_id}/withdraw", h.withdrawOffer)
 	r.Get("/applications/{app_id}/offers/{offer_id}/audit", h.offerAudit)
@@ -268,10 +273,43 @@ func (h *Handler) deleteOffer(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// uploadOfferFile godoc
+//
+//	@Summary		Upload a contract
+//	@Description	Multipart form with one `file` part: a PDF or a Word file (.docx, .dotx), up to 10 MB and 100 pages. A Word file is made into a PDF, and `url` is always the PDF. The file has to pass a malware scan. It is on the offer once the offer is saved with it as `document.file`. Only for a draft, which takes 20 files at most.
+//	@Tags			jobs
+//	@Accept			mpfd
+//	@Produce		json
+//	@Security		SessionCookie
+//	@Param			id			path		string	true	"Job id"
+//	@Param			app_id		path		string	true	"Application id"
+//	@Param			offer_id	path		string	true	"Offer id"
+//	@Param			file		formData	file	true	"The contract"
+//	@Success		201			{object}	apphttp.ContractFileEnvelope
+//	@Failure		400			{object}	apidoc.ErrorEnvelope
+//	@Failure		403			{object}	apidoc.ErrorEnvelope
+//	@Failure		404			{object}	apidoc.ErrorEnvelope
+//	@Failure		409			{object}	apidoc.ErrorEnvelope
+//	@Failure		413			{object}	apidoc.ErrorEnvelope
+//	@Failure		503			{object}	apidoc.ErrorEnvelope
+//	@Router			/jobs/{id}/applications/{app_id}/offers/{offer_id}/file [post]
+func (h *Handler) uploadOfferFile(w http.ResponseWriter, r *http.Request) {
+	svc, c, ok := h.appScope(w, r)
+	if !ok {
+		return
+	}
+	name, data, ok := readUpload(w, r, applications.MaxContractFileBytes)
+	if !ok {
+		return
+	}
+	out, err := svc.UploadOfferFile(r.Context(), c, jobID(r), appID(r), offerID(r), name, data)
+	finish(w, r, http.StatusCreated, out, err)
+}
+
 // sendOffer godoc
 //
 //	@Summary		Send an offer
-//	@Description	Sends a draft, or sends an unanswered offer again: the new email carries a new link and the earlier link stops working.
+//	@Description	Sends a draft, or sends an unanswered offer again: the new email carries a new link and the earlier link stops working. An offer with a contract goes with its PDF attached (Offer-letter.pdf), besides the files in `attachment_ids`. A contract from an uploaded file cannot be sent yet.
 //	@Tags			jobs
 //	@Accept			json
 //	@Produce		json
@@ -350,8 +388,8 @@ func (h *Handler) offerAudit(w http.ResponseWriter, r *http.Request) {
 
 // offerDocument godoc
 //
-//	@Summary		The signed offer
-//	@Description	A short-lived link to the signed PDF: the letter, the signature and the audit trail. Only for a signed offer.
+//	@Summary		An offer as a PDF
+//	@Description	A short-lived link. Of a signed offer: the contract, the signature and the audit trail. Of any other: the contract as it is now, with its fields in place; 404 while it has none.
 //	@Tags			jobs
 //	@Produce		json
 //	@Security		SessionCookie

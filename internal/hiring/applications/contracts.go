@@ -3,6 +3,7 @@ package applications
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -75,13 +76,17 @@ type ContractField struct {
 	Height float64 `json:"height"`
 }
 
-// ContractFile is an uploaded contract.
+// ContractFile is an uploaded contract, as a PDF whatever was uploaded. Of one that is sent back only the id is read.
 type ContractFile struct {
-	ID          string `json:"id"`
-	Filename    string `json:"filename"`
+	ID string `json:"id"`
+	// Filename is the name it was uploaded with: Contract.docx.
+	Filename string `json:"filename"`
+	// ContentType, SizeBytes and SHA256 are of the PDF.
 	ContentType string `json:"content_type"`
 	SizeBytes   int64  `json:"size_bytes"`
-	URL         string `json:"url"`
+	SHA256      string `json:"sha256"`
+	// URL is a link to the PDF that works for an hour.
+	URL string `json:"url"`
 }
 
 // OfferDocument is the contract of an offer: its words, and the fields put on them.
@@ -110,13 +115,29 @@ func (o Offer) MarshalJSON() ([]byte, error) {
 
 // setDocument checks a contract and puts it on the offer, whose words become the contract's. Placeholders that have a
 // value are filled in; the others stay to be seen, and stop the offer from being sent.
-func (o *Offer) setDocument(in *OfferDocument, vals map[string]string) error {
+// find looks up a file uploaded to the offer.
+func (o *Offer) setDocument(in *OfferDocument, vals map[string]string, find func(id string) (*ContractFile, error)) error {
 	d := *in
-	if !contains(contractSources, d.Source) {
+	switch {
+	case !contains(contractSources, d.Source):
 		return invalid("document.source", "choose from "+strings.Join(contractSources, ", "))
-	}
-	if d.Source == SourceUpload || d.File != nil {
-		return invalid("document.source", "a contract cannot be a file yet")
+	case d.Source == SourceTemplate && d.File != nil:
+		return invalid("document.file", "a contract is words or a file, not both")
+	case d.Source == SourceUpload:
+		if d.File == nil {
+			return invalid("document.file", "upload the file first")
+		}
+		if d.Body != "" || d.TemplateID != "" {
+			return invalid("document.body", "a contract is words or a file, not both")
+		}
+		f, err := find(d.File.ID)
+		if errors.Is(err, ErrNotFound) {
+			return invalid("document.file", "unknown file; upload it again")
+		}
+		if err != nil {
+			return err
+		}
+		d.File = f
 	}
 	if d.TemplateID != "" && !formschema.IsUUID(d.TemplateID) {
 		return invalid("document.template_id", "unknown template")
@@ -256,6 +277,10 @@ func cleanCollaborators(ctx context.Context, ids, now []string, inCompany InComp
 
 // sendable refuses an offer without words, or with a placeholder nobody filled in.
 func (o *Offer) sendable() error {
+	if o.Document != nil && o.Document.Source == SourceUpload {
+		// The candidate's page cannot show the file yet, and nobody should sign what they cannot read.
+		return invalid("document", "a contract from a file cannot be sent yet; use a template to send one")
+	}
 	if strings.TrimSpace(o.Body) == "" {
 		return invalid("body", "set up the contract before sending it")
 	}

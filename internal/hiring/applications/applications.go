@@ -9,7 +9,7 @@
 //   - A flagged application leaves "flagged" only through a review: the reviewer opens the application, then
 //     decides (proceed or reject). There is no bulk action and no direct status change for a flagged candidate.
 //   - Special category answers are never read here. They stay sealed in their own schema.
-//   - Every opening of an application, every file download and every change is written to the job's audit log.
+//   - Every opening of an application, every file download, every export and every change is written to the job's audit log.
 package applications
 
 import (
@@ -274,6 +274,9 @@ type Store interface {
 	Open(ctx context.Context, tenantID string, in OpenInput) (*Detail, error)
 	// FileInfo finds a file of an application and writes the audit entry for the download.
 	FileInfo(ctx context.Context, tenantID, jobID, appID, fileID, actorID string) (*FileInfo, error)
+	// Export returns the chosen applications of a job, in the order asked for, and writes the audit entry in the same
+	// transaction. It returns ErrNotFound when none of them is on the job.
+	Export(ctx context.Context, tenantID string, in ExportInput) ([]ExportRow, error)
 	// LoadChange reads the application, its review and the company's candidate settings. The job fields of the
 	// state (title, code, company, public id, retention) are left empty: the service fills them from Jobs.
 	LoadChange(ctx context.Context, tenantID, jobID, appID string) (*ChangeState, error)

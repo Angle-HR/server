@@ -19,7 +19,7 @@ type AuditListEnvelope struct {
 // auditTrail godoc
 //
 //	@Summary		Job audit trail
-//	@Description	The company's audit events, newest first: job changes written by hiring (source hiring) and application events written by the applications service (source applications: received, viewed, file_downloaded, status_changed). Needs the job.audit.view permission. Rows carry ids and the stored diff only, never candidate data. Page with next_cursor.
+//	@Description	The company's audit events, newest first: job changes written by hiring (source hiring) and application events written by the applications service (source applications: received, viewed, file_downloaded, exported, status_changed). Needs the job.audit.view permission. Rows carry ids and the stored diff only, never candidate data. Page with next_cursor.
 //	@Tags			jobs
 //	@Produce		json
 //	@Security		SessionCookie

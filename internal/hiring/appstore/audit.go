@@ -1,7 +1,7 @@
 package appstore
 
 // The applications service's own audit and compliance trails (migration 000021): hiring.app_audit_events holds
-// "application.received", ".viewed", ".file_downloaded", ".status_changed"; hiring.app_compliance_log holds the
+// "application.received", ".viewed", ".file_downloaded", ".exported", ".status_changed"; hiring.app_compliance_log holds the
 // retention deletion record. Both are written in the same transaction as the change they record. Hiring keeps its
 // own job audit in hiring.audit_events; the combined view of a job is the UNION documented in
 // docs/microservices/applications.md.

@@ -35,6 +35,7 @@ type fakeStore struct {
 	months    int
 	emails    bool
 	saved     bool
+	exports   []ExportInput
 }
 
 func (f *fakeStore) JobAccess(_ context.Context, _, _, user string) (*JobAccess, error) {
@@ -57,6 +58,10 @@ func (f *fakeStore) Open(_ context.Context, _ string, in OpenInput) (*Detail, er
 }
 func (f *fakeStore) FileInfo(_ context.Context, _, jobID, _, fileID, _ string) (*FileInfo, error) {
 	return &FileInfo{ID: fileID, Filename: "cv.pdf", ContentType: "application/pdf", JobID: jobID}, nil
+}
+func (f *fakeStore) Export(_ context.Context, _ string, in ExportInput) ([]ExportRow, error) {
+	f.exports = append(f.exports, in)
+	return make([]ExportRow, len(in.AppIDs)), nil
 }
 func (f *fakeStore) LoadChange(context.Context, string, string, string) (*ChangeState, error) {
 	if f.state == nil {

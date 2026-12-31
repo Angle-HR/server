@@ -92,7 +92,7 @@ Implemented: `CreateDraft`, `GetJob`, `ListJobs`, `PublishJob` (blocked checks c
 
 `GET /jobs/audit` (hiring routes, so `bff.HiringPath` already sends it to this service; the BFF tests cover it) pages the
 company's audit events, newest first. It merges `hiring.audit_events` (`source: "hiring"`) and `hiring.app_audit_events`
-(`source: "applications"`: received, viewed, file_downloaded, status_changed) in one tenant transaction, so row level
+(`source: "applications"`: received, viewed, file_downloaded, exported, status_changed) in one tenant transaction, so row level
 security applies on top of the `tenant_id` predicate. Rows carry ids, the action and the stored `diff` as written; they
 hold no candidate data and no IP address (only `admin.audit_logs` stores IPs, see identity.md).
 

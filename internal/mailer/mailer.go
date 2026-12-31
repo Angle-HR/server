@@ -25,6 +25,7 @@ const (
 	TypeOnboardingComplete = "onboarding_complete"
 	TypeAdminInvite        = "admin_invite"
 	TypePasswordReset      = "password_reset"
+	TypeAdminPasswordReset = "admin_password_reset"
 	TypeLoginOTP           = "login_otp"
 	TypeOrgInvite          = "org_invite"
 	TypeKYBFailed          = "kyb_failed"
@@ -90,7 +91,7 @@ type Config struct {
 	From        string // envelope and address portion of From
 	FromName    string // optional display name shown in inboxes
 	AppURL      string // product / waitlist frontend base URL
-	AdminAppURL string // admin console base URL (invite links)
+	AdminAppURL string // admin console base URL (invite and password reset links)
 	Logger      *slog.Logger
 }
 
@@ -148,6 +149,11 @@ func (m *Mailer) selectTemplate(emailType string) (templateName, subject, baseUR
 			return "", "", "", fmt.Errorf("ADMIN_APP_URL is required for admin_invite emails")
 		}
 		return "admin_invite.html", "You're invited to Open HR Admin", m.cfg.AdminAppURL, nil
+	case TypeAdminPasswordReset:
+		if m.cfg.AdminAppURL == "" {
+			return "", "", "", fmt.Errorf("ADMIN_APP_URL is required for admin_password_reset emails")
+		}
+		return "admin_password_reset.html", "Reset your Open HR Admin password", m.cfg.AdminAppURL, nil
 	case TypePasswordReset:
 		return "password_reset.html", "Reset your Open HR password", baseURL, needsAppURL("password_reset")
 	case TypeLoginOTP:

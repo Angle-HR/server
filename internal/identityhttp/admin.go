@@ -41,6 +41,8 @@ type AdminHandler struct {
 	TOTPCrypto   *auth.TOTPCrypto
 	TOTPLockout  *auth.LoginLockout
 	TOTPRequired bool
+	// Resetter holds the forgot-password tokens of admin accounts.
+	Resetter *auth.ResetStore
 	// Queue is the review queue (admin.verification_queue in the global database).
 	Queue *verifyqueue.Queue
 	// Org applies a reviewer's decision to the company's KYB case and reads the case detail. Nil makes the
@@ -74,6 +76,7 @@ func NewAdminHandler(
 			adminPasswordLockoutMaxAttempts, adminPasswordLockoutWindow, adminPasswordLockoutDuration),
 		TOTPLockout: auth.NewLoginLockout(redisClient, "admin_totp",
 			adminTOTPLockoutMaxAttempts, adminTOTPLockoutWindow, adminTOTPLockoutDuration),
+		Resetter: auth.NewAdminResetStore(redisClient),
 		Queue:    &verifyqueue.Queue{DB: global},
 		Org:      org,
 		Users:    &userdir.Directory{Global: global, Router: router},
@@ -89,6 +92,8 @@ func (h *AdminHandler) RegisterPublicRoutes(r chi.Router) {
 	r.Post("/auth/logout", h.logout)
 	r.Get("/auth/invite/{token}", h.getInvite)
 	r.Post("/auth/accept-invite", h.acceptInvite)
+	r.Post("/auth/forgot-password", h.forgotPassword)
+	r.Post("/auth/reset-password", h.resetPassword)
 }
 
 // RegisterProtectedRoutes mounts the authenticated identity admin routes. Caller must apply RequireAdmin.

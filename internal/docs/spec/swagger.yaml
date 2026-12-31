@@ -2619,6 +2619,12 @@ definitions:
             data:
                 $ref: '#/definitions/internal_identityhttp.AdminDeleteCompanyData'
         type: object
+    internal_identityhttp.AdminForgotPasswordRequest:
+        properties:
+            email:
+                example: admin@example.com
+                type: string
+        type: object
     internal_identityhttp.AdminInvitePreviewEnvelope:
         properties:
             data:
@@ -2685,6 +2691,14 @@ definitions:
         properties:
             data:
                 $ref: '#/definitions/internal_identityhttp.AdminReactivateCompanyData'
+        type: object
+    internal_identityhttp.AdminResetPasswordRequest:
+        properties:
+            password:
+                example: new-passw0rd
+                type: string
+            token:
+                type: string
         type: object
     internal_identityhttp.AdminRoleEnvelope:
         properties:
@@ -4434,6 +4448,36 @@ paths:
             summary: Accept admin invite
             tags:
                 - admin/auth
+    /admin/auth/forgot-password:
+        post:
+            consumes:
+                - application/json
+            description: Returns the same 200 whether or not the email belongs to an admin. An active admin with a password is emailed a single-use link (token TTL 1 hour).
+            parameters:
+                - description: Email
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/internal_identityhttp.AdminForgotPasswordRequest'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/internal_identityhttp.AuthMessageEnvelope'
+                "400":
+                    description: Bad Request
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "500":
+                    description: Internal Server Error
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+            summary: Request admin password reset
+            tags:
+                - admin/auth
     /admin/auth/invite/{token}:
         get:
             description: Validates an invite token and returns the invited email and expiry.
@@ -4572,6 +4616,36 @@ paths:
                     schema:
                         $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
             summary: Admin token refresh (removed)
+            tags:
+                - admin/auth
+    /admin/auth/reset-password:
+        post:
+            consumes:
+                - application/json
+            description: Sets a new password with a forgot-password token, ends every session of the admin and lifts the password lockout. It does not sign in, and two-factor authentication stays as it was.
+            parameters:
+                - description: Token and new password
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/internal_identityhttp.AdminResetPasswordRequest'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/internal_identityhttp.AuthMessageEnvelope'
+                "400":
+                    description: Bad Request
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "500":
+                    description: Internal Server Error
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+            summary: Reset admin password
             tags:
                 - admin/auth
     /admin/auth/totp/confirm:

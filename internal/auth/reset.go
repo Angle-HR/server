@@ -26,12 +26,20 @@ const (
 
 // ResetStore persists password-reset tokens in Redis.
 type ResetStore struct {
-	client *goredis.Client
+	client         *goredis.Client
+	keyPrefix      string
+	cooldownPrefix string
 }
 
 // NewResetStore returns a Redis-backed password reset store.
 func NewResetStore(client *goredis.Client) *ResetStore {
-	return &ResetStore{client: client}
+	return &ResetStore{client: client, keyPrefix: resetKeyPrefix, cooldownPrefix: forgotCooldownPrefix}
+}
+
+// NewAdminResetStore returns the reset store of admin accounts. Its keys are separate from the product ones, so a
+// token of one side is never accepted by the other.
+func NewAdminResetStore(client *goredis.Client) *ResetStore {
+	return &ResetStore{client: client, keyPrefix: "auth:admin_reset:", cooldownPrefix: "auth:admin_forgot:cooldown:"}
 }
 
 // ResetSession binds a reset token to a user.
@@ -39,6 +47,8 @@ type ResetSession struct {
 	UserID uuid.UUID `json:"user_id"`
 	Email  string    `json:"email"`
 	Region string    `json:"region"`
+	// PasswordFingerprint, when set, ties the token to the password it was issued for (admin resets).
+	PasswordFingerprint string `json:"password_fingerprint,omitempty"`
 }
 
 // CreateToken stores a new opaque reset token and returns the raw token.
@@ -57,7 +67,7 @@ func (s *ResetStore) CreateToken(ctx context.Context, session ResetSession) (str
 		return "", fmt.Errorf("marshal reset session: %w", err)
 	}
 
-	if err := s.client.Set(ctx, resetKeyPrefix+raw, payload, resetTTL).Err(); err != nil {
+	if err := s.client.Set(ctx, s.keyPrefix+raw, payload, resetTTL).Err(); err != nil {
 		return "", fmt.Errorf("store reset token: %w", err)
 	}
 
@@ -82,7 +92,7 @@ func (s *ResetStore) loadToken(ctx context.Context, token string, consume bool) 
 		return ResetSession{}, ErrVerificationExpired
 	}
 
-	key := resetKeyPrefix + token
+	key := s.keyPrefix + token
 	var raw []byte
 	var err error
 	if consume {
@@ -124,7 +134,7 @@ func (s *ResetStore) AllowForgotRequest(ctx context.Context, email string) (bool
 	if s == nil || s.client == nil {
 		return false, errors.New("reset store unavailable")
 	}
-	ok, err := s.client.SetNX(ctx, forgotCooldownPrefix+email, "1", forgotCooldown).Result()
+	ok, err := s.client.SetNX(ctx, s.cooldownPrefix+email, "1", forgotCooldown).Result()
 	if err != nil {
 		return false, fmt.Errorf("forgot-password cooldown: %w", err)
 	}

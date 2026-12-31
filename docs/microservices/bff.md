@@ -118,7 +118,8 @@ admin app -> admin-bff :8080 -> monolith :8080 (/api/v1/admin/*)
   `http://localhost:3001,http://localhost:5174`). Unsafe requests with another `Origin` get 403; the `X-CSRF-Token`
   check stays in the monolith. CORS runs before the admin layers, so edge 401/404/429 carry CORS headers.
 - **Rate limits** (Redis, `RATE_LIMIT_<CLASS>[_EMAIL]=max/window`; auth classes fail closed): `ADMIN_LOGIN` 10/5m per IP
-  and 5/15m per email, `ADMIN_LOGIN_TOTP` 10/5m per IP, `ADMIN_ACCEPT_INVITE` 10/15m, `ADMIN_INVITE_PREVIEW` (GET) 30/15m.
+  and 5/15m per email, `ADMIN_LOGIN_TOTP` 10/5m per IP, `ADMIN_ACCEPT_INVITE` 10/15m, `ADMIN_INVITE_PREVIEW` (GET) 30/15m,
+  `ADMIN_FORGOT_PASSWORD` 5/15m per IP and 3/15m per email, `ADMIN_RESET_PASSWORD` 10/15m.
   The product classes are off. The global per-IP limit still applies.
 - **Listen address**: `:8080` by default (the compose convention; the old `:8090` default was web-bff's and made the
   container unhealthy). Compose profile `admin-bff` publishes `${ADMIN_BFF_PORT:-8082}`.

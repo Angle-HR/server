@@ -1851,6 +1851,16 @@ definitions:
             data:
                 $ref: '#/definitions/internal_hiring_apphttp.EmailSettings'
         type: object
+    internal_hiring_apphttp.ExportApplicationsRequest:
+        properties:
+            application_ids:
+                items:
+                    type: string
+                type: array
+            format:
+                description: Format is csv (the default) or json.
+                type: string
+        type: object
     internal_hiring_apphttp.FileLinkEnvelope:
         properties:
             data:
@@ -8551,6 +8561,48 @@ paths:
             summary: Compare applications
             tags:
                 - jobs
+    /jobs/{id}/applications/export:
+        post:
+            consumes:
+                - application/json
+            description: Name, email, stage, country and application date of up to 5000 applications of the job, in the order of the ids. No answers, files, notes or decisions. Ids that are not on the job are left out. CSV is the default; format=json returns the same rows in the usual envelope. Needs job.export. Every export is recorded in the job's audit log with who made it and which applications it held.
+            parameters:
+                - description: Job id
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Applications and format
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/internal_hiring_apphttp.ExportApplicationsRequest'
+            produces:
+                - text/csv
+                - application/json
+            responses:
+                "200":
+                    description: CSV
+                    schema:
+                        type: string
+                "400":
+                    description: Bad Request
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "403":
+                    description: Forbidden
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "404":
+                    description: Not Found
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+            security:
+                - SessionCookie: []
+            summary: Export applications as CSV or JSON
+            tags:
+                - jobs
     /jobs/{id}/archive:
         post:
             description: 'One path per action: pause, resume, close, reopen, archive, to-draft and withdraw. Pause, close and move-to-draft take a job off every board. Resume and reopen run the publish checks again. HR 2 can change only the jobs it created. Which statuses allow which action is in the status rules of the lifecycle package.'
@@ -9523,7 +9575,7 @@ paths:
                 - jobs
     /jobs/audit:
         get:
-            description: 'The company''s audit events, newest first: job changes written by hiring (source hiring) and application events written by the applications service (source applications: received, viewed, file_downloaded, status_changed). Needs the job.audit.view permission. Rows carry ids and the stored diff only, never candidate data. Page with next_cursor.'
+            description: 'The company''s audit events, newest first: job changes written by hiring (source hiring) and application events written by the applications service (source applications: received, viewed, file_downloaded, exported, status_changed). Needs the job.audit.view permission. Rows carry ids and the stored diff only, never candidate data. Page with next_cursor.'
             parameters:
                 - description: Only this job (the entity)
                   in: query

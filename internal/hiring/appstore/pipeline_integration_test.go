@@ -124,6 +124,22 @@ func TestPipelineIntegration(t *testing.T) {
 	// Seeded applications are unplaced until someone places them; place them in Applied as submission does.
 	must(admin.Exec(ctx, `UPDATE hiring.applications SET stage_id = $1::uuid WHERE job_id = $2::uuid`, byKind["applied"].ID, job))
 
+	// An export keeps the order asked for, leaves out ids of other jobs and is recorded with the ids, not the people.
+	missing := "2f2f2f2f-2f2f-4f2f-8f2f-2f2f2f2f2f2f"
+	exported, err := st.Export(ctx, co1, applications.ExportInput{JobID: job, ActorID: owner1, AppIDs: []string{a2, missing, a1}, Format: "csv"})
+	if err != nil || len(exported) != 2 || exported[0].Name != "bob" || exported[1].Name != "ada" || exported[0].Stage != "Applied" {
+		t.Fatalf("export: %+v %v", exported, err)
+	}
+	var exportedBy, exportDiff string
+	must(0, admin.QueryRow(ctx, `SELECT actor_id::text, diff::text FROM hiring.app_audit_events
+		WHERE job_id = $1::uuid AND action = 'application.exported'`, job).Scan(&exportedBy, &exportDiff))
+	if exportedBy != owner1 || !containsText(exportDiff, a1) || !containsText(exportDiff, a2) || containsText(exportDiff, missing) || containsText(exportDiff, "@x.test") {
+		t.Errorf("export audit: %s %s", exportedBy, exportDiff)
+	}
+	if _, err = st.Export(ctx, co2, applications.ExportInput{JobID: job, ActorID: owner2, AppIDs: []string{a1}, Format: "csv"}); !errors.Is(err, appstore.ErrNotFound) {
+		t.Fatalf("another company exports: %v", err)
+	}
+
 	// Row level security: another company sees none of it.
 	if s, err := other.Stages(ctx, co2, job); err != nil || len(s) != 6 || s[0].ID == byKind["applied"].ID {
 		t.Fatalf("another company gets its own stages for a foreign job id, not this one: %v %v", s, err)

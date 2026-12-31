@@ -69,6 +69,9 @@ func (s *fakeStore) Open(_ context.Context, _ string, in applications.OpenInput)
 func (s *fakeStore) FileInfo(context.Context, string, string, string, string, string) (*applications.FileInfo, error) {
 	return nil, applications.ErrNotFound
 }
+func (s *fakeStore) Export(context.Context, string, applications.ExportInput) ([]applications.ExportRow, error) {
+	return nil, applications.ErrNotFound
+}
 func (s *fakeStore) LoadChange(context.Context, string, string, string) (*applications.ChangeState, error) {
 	st := s.status
 	if st == "" {

@@ -43,7 +43,7 @@ should show "unavailable" (or hide the badge) for `null` and never treat it as z
 ## Audit and compliance trail
 
 Applications writes its own rows (migration `000021_applications_audit.sql`, regional databases, no foreign keys, RLS
-on `app.tenant_id`): `hiring.app_audit_events` (`application.received|viewed|file_downloaded|status_changed`) and the
+on `app.tenant_id`): `hiring.app_audit_events` (`application.received|viewed|file_downloaded|exported|status_changed`) and the
 append-only `hiring.app_compliance_log` (retention and company deletion records). Hiring keeps `hiring.audit_events`
 and `hiring.compliance_log` for the job itself. Rows written before 000021 stay in the hiring tables.
 

@@ -27,9 +27,10 @@ SELECT a.id::text, a.candidate_name, a.candidate_email, a.candidate_country::tex
        a.submitted_at, COALESCE(a.stage_id::text, ''),
        EXISTS (SELECT 1 FROM hiring.app_follows fo WHERE fo.application_id = a.id AND fo.user_id = NULLIF($10::text, '')::uuid),
        (SELECT count(*)::int FROM hiring.app_notes n WHERE n.application_id = a.id),
-       COALESCE((SELECT array_agg(t.tag_id::text ORDER BY t.created_at) FROM hiring.app_application_tags t WHERE t.application_id = a.id), '{}')::text[]
+       COALESCE((SELECT array_agg(t.tag_id::text ORDER BY t.created_at) FROM hiring.app_application_tags t WHERE t.application_id = a.id), '{}')::text[],
+       COALESCE((SELECT array_agg(s.user_id::text ORDER BY s.created_at, s.user_id) FROM hiring.app_assignees s WHERE s.application_id = a.id), '{}')::text[]
 FROM hiring.applications a
-WHERE a.tenant_id = $1::uuid AND a.job_id = $2::uuid
+WHERE a.tenant_id = $1::uuid AND a.job_id = $2::uuid AND a.deleted_at IS NULL
   AND (cardinality($3::text[]) = 0 OR a.status = ANY($3::text[]))
   AND ($4::text = '' OR a.source = $4::text)
   AND (NOT $5::boolean OR a.first_opened_at IS NULL)
@@ -43,11 +44,11 @@ LIMIT $9::int`
 
 const countApplicationsSQL = `
 SELECT status, count(*)::int FROM hiring.applications
-WHERE tenant_id = $1::uuid AND job_id = $2::uuid GROUP BY status`
+WHERE tenant_id = $1::uuid AND job_id = $2::uuid AND deleted_at IS NULL GROUP BY status`
 
 const countStagesSQL = `
 SELECT stage_id::text, count(*)::int FROM hiring.applications
-WHERE tenant_id = $1::uuid AND job_id = $2::uuid AND stage_id IS NOT NULL GROUP BY stage_id`
+WHERE tenant_id = $1::uuid AND job_id = $2::uuid AND stage_id IS NOT NULL AND deleted_at IS NULL GROUP BY stage_id`
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
@@ -77,7 +78,7 @@ func (s *Store) List(ctx context.Context, tenantID, jobID string, q applications
 		for rows.Next() {
 			var a applications.Summary
 			if err = rows.Scan(&a.ID, &a.Name, &a.Email, &a.Country, &a.Market, &a.Status, &a.Source, &a.FlagCount,
-				&a.Opened, &a.HasFiles, &a.SubmittedAt, &a.StageID, &a.Followed, &a.NoteCount, &a.TagIDs); err != nil {
+				&a.Opened, &a.HasFiles, &a.SubmittedAt, &a.StageID, &a.Followed, &a.NoteCount, &a.TagIDs, &a.AssigneeIDs); err != nil {
 				return fmt.Errorf("appstore: scan application: %w", err)
 			}
 			out = append(out, a)
@@ -133,7 +134,7 @@ SELECT a.id::text, a.candidate_name, a.candidate_email, a.candidate_country::tex
        EXISTS (SELECT 1 FROM hiring.app_follows fo WHERE fo.application_id = a.id AND fo.user_id = NULLIF($4::text, '')::uuid),
        (SELECT count(*)::int FROM hiring.app_notes n WHERE n.application_id = a.id)
 FROM hiring.applications a
-WHERE a.id = $1::uuid AND a.job_id = $2::uuid AND a.tenant_id = $3::uuid
+WHERE a.id = $1::uuid AND a.job_id = $2::uuid AND a.tenant_id = $3::uuid AND a.deleted_at IS NULL
 FOR UPDATE`
 
 // The application's first opening takes it out of the job's "new" count. Only the first one does.
@@ -202,6 +203,10 @@ func (s *Store) Open(ctx context.Context, tenantID string, in applications.OpenI
 		d.TagIDs = make([]string, len(d.Tags))
 		for i, t := range d.Tags {
 			d.TagIDs[i] = t.ID
+		}
+
+		if d.AssigneeIDs, err = loadAssignees(ctx, tx, tenantID, in.AppID); err != nil {
+			return err
 		}
 
 		questions, err := s.Jobs.FrozenQuestions(ctx, tenantID, formID, d.FormVersion)
@@ -295,10 +300,14 @@ func isUploadType(t string) bool {
 	return t == "image_upload" || t == "file_upload" || t == "autofill_resume"
 }
 
+// The file's job_id is the job it was uploaded to, which is part of where it is kept; the application may have been
+// moved to another job since.
 const fileInfoSQL = `
-SELECT id::text, original_filename, content_type, COALESCE(size_bytes, 0), job_id::text
-FROM hiring.application_files
-WHERE id = $1::uuid AND application_id = $2::uuid AND job_id = $3::uuid AND tenant_id = $4::uuid AND status = 'claimed'`
+SELECT f.id::text, f.original_filename, f.content_type, COALESCE(f.size_bytes, 0), f.job_id::text
+FROM hiring.application_files f
+JOIN hiring.applications a ON a.id = f.application_id AND a.tenant_id = f.tenant_id
+WHERE f.id = $1::uuid AND f.application_id = $2::uuid AND a.job_id = $3::uuid AND f.tenant_id = $4::uuid
+  AND f.status = 'claimed' AND a.deleted_at IS NULL`
 
 // FileInfo implements applications.Store. Handing out a link is a read of personal data, so it is audited here,
 // in the same transaction as the lookup.
@@ -330,17 +339,18 @@ FROM hiring.review_tasks WHERE application_id = $1::uuid AND tenant_id = $2::uui
 
 const loadChangeSQL = `
 SELECT a.status, a.candidate_name, a.candidate_email,
-       COALESCE(s.reapply_block_months, 0)::int, COALESCE(s.send_status_emails, TRUE)
+       COALESCE(s.reapply_block_months, 0)::int, COALESCE(s.send_status_emails, TRUE),
+       a.decided_at, COALESCE(a.decided_by::text, '')
 FROM hiring.applications a
 LEFT JOIN hiring.org_settings s ON s.tenant_id = a.tenant_id
-WHERE a.id = $1::uuid AND a.job_id = $2::uuid AND a.tenant_id = $3::uuid`
+WHERE a.id = $1::uuid AND a.job_id = $2::uuid AND a.tenant_id = $3::uuid AND a.deleted_at IS NULL`
 
 // LoadChange implements applications.Store.
 func (s *Store) LoadChange(ctx context.Context, tenantID, jobID, appID string) (*applications.ChangeState, error) {
 	var st applications.ChangeState
 	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, loadChangeSQL, appID, jobID, tenantID).Scan(&st.Status, &st.Name, &st.Email,
-			&st.ReapplyBlockMonths, &st.SendStatusEmails)
+			&st.ReapplyBlockMonths, &st.SendStatusEmails, &st.DecidedAt, &st.DecidedBy)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -365,20 +375,61 @@ func (s *Store) LoadChange(ctx context.Context, tenantID, jobID, appID string) (
 	return &st, nil
 }
 
-// The change is guarded by the status the decision was made from. A final status starts the retention clock:
-// the date can only move earlier, never later, and everything that belongs to the application follows it.
+// The change is guarded by the status the decision was made from. A final status starts the retention clock: the date
+// can only move earlier, and everything that belongs to the application follows it. Reopening ($13) puts back the date
+// the application had before it was decided, so it is never later than the one the candidate was first given.
 const applyChangeSQL = `
 UPDATE hiring.applications SET
     status = $4,
     status_note = NULLIF($5, ''),
     decided_at = CASE WHEN $6::boolean THEN $7::timestamptz END,
     decided_by = CASE WHEN $6::boolean THEN $8::uuid END,
-    retention_until = CASE WHEN $6::boolean THEN LEAST(retention_until, $7::timestamptz + make_interval(months => $9::int))
-                           ELSE retention_until END,
+    retention_until = CASE WHEN $6::boolean THEN LEAST(date.open, $7::timestamptz + make_interval(months => $9::int))
+                           ELSE date.open END,
+    retention_before_decision = CASE WHEN $6::boolean THEN date.open END,
     stage_id = COALESCE(NULLIF($11::text, '')::uuid, stage_id),
     disqualify_reason = NULLIF($12::text, '')
-WHERE id = $1::uuid AND job_id = $2::uuid AND tenant_id = $3::uuid AND status = $10 AND status NOT IN ('rejected', 'hired', 'withdrawn')
+FROM (SELECT id AS app_id, CASE WHEN $13::boolean THEN COALESCE(retention_before_decision, retention_until) ELSE retention_until END AS open
+      FROM hiring.applications WHERE id = $1::uuid AND tenant_id = $3::uuid FOR UPDATE) date
+WHERE id = date.app_id AND job_id = $2::uuid AND tenant_id = $3::uuid AND status = $10 AND deleted_at IS NULL
+  AND (status NOT IN ('rejected', 'hired', 'withdrawn') OR $13::boolean AND status <> 'withdrawn')
 RETURNING lawful_basis`
+
+// Reopening: everything that belongs to the application goes back to its date with it.
+const restoreRetentionSQL = `
+WITH f AS (UPDATE hiring.application_files c SET retention_until = a.retention_until FROM hiring.applications a
+           WHERE c.application_id = a.id AND a.id = $1::uuid AND c.tenant_id = $2::uuid AND c.retention_until < a.retention_until RETURNING 1),
+     s AS (UPDATE hiring_restricted.special_answers c SET retention_until = a.retention_until FROM hiring.applications a
+           WHERE c.application_id = a.id AND a.id = $1::uuid AND c.tenant_id = $2::uuid AND c.retention_until < a.retention_until RETURNING 1),
+     r AS (UPDATE hiring.review_tasks c SET retention_until = a.retention_until FROM hiring.applications a
+           WHERE c.application_id = a.id AND a.id = $1::uuid AND c.tenant_id = $2::uuid AND c.retention_until < a.retention_until RETURNING 1)
+SELECT (SELECT count(*) FROM f) + (SELECT count(*) FROM s) + (SELECT count(*) FROM r)`
+
+// The block goes with the rejection that made it, unless another application of the same person is still rejected.
+const liftBlockSQL = `
+DELETE FROM hiring.reapply_blocks b
+WHERE b.tenant_id = $1::uuid AND b.email_hmac = $2
+  AND NOT EXISTS (SELECT 1 FROM hiring.applications a JOIN hiring.applications o
+                    ON o.tenant_id = a.tenant_id AND o.id <> a.id AND o.status = 'rejected'
+                   AND lower(btrim(o.candidate_email)) = lower(btrim(a.candidate_email))
+                  WHERE a.id = $3::uuid AND a.tenant_id = $1::uuid)`
+
+// reopenTx undoes what a decision brought with it, after the application itself was changed.
+func reopenTx(ctx context.Context, tx pgx.Tx, tenantID string, ch *applications.Change) error {
+	var moved int
+	if err := tx.QueryRow(ctx, restoreRetentionSQL, ch.AppID, tenantID).Scan(&moved); err != nil {
+		return fmt.Errorf("appstore: restore retention: %w", err)
+	}
+	if ch.Reopen.EmailHMAC != "" {
+		if _, err := tx.Exec(ctx, liftBlockSQL, tenantID, ch.Reopen.EmailHMAC, ch.AppID); err != nil {
+			return fmt.Errorf("appstore: lift reapply block: %w", err)
+		}
+	}
+	if ch.Reopen.KeepEmail {
+		return nil
+	}
+	return cancelDecisionEmails(ctx, tx, tenantID, ch.JobID, ch.AppID, ch.ActorID)
+}
 
 const followOneRetentionSQL = `
 WITH f AS (UPDATE hiring.application_files c SET retention_until = a.retention_until FROM hiring.applications a
@@ -433,7 +484,7 @@ func (s *Store) applyChangeTx(ctx context.Context, tx pgx.Tx, tenantID string, c
 	}
 	var basis string
 	err := tx.QueryRow(ctx, applyChangeSQL, ch.AppID, ch.JobID, tenantID, ch.To, ch.Note, final, ch.Now,
-		ch.ActorID, ch.RetentionMonths, ch.From, stageID, ch.Reason).Scan(&basis)
+		ch.ActorID, ch.RetentionMonths, ch.From, stageID, ch.Reason, ch.Reopen != nil).Scan(&basis)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return applications.ErrStale
 	}
@@ -442,6 +493,11 @@ func (s *Store) applyChangeTx(ctx context.Context, tx pgx.Tx, tenantID string, c
 	}
 	if err = markOpened(ctx, tx, tenantID, ch.JobID, ch.AppID, ch.ActorID); err != nil {
 		return err
+	}
+	if ch.Reopen != nil {
+		if err = reopenTx(ctx, tx, tenantID, ch); err != nil {
+			return err
+		}
 	}
 	if final {
 		var moved int
@@ -473,7 +529,7 @@ func (s *Store) applyChangeTx(ctx context.Context, tx pgx.Tx, tenantID string, c
 			return merr
 		}
 		if err = insertEvent(ctx, tx, tenantID, ch.JobID, ch.AppID, ch.ActorID, applications.EventMessage,
-			map[string]any{"message_id": out.ID, "with_decision": true}); err != nil {
+			map[string]any{"message_id": out.ID, "with_decision": true, "scheduled": ch.Message.Status == applications.MsgScheduled}); err != nil {
 			return err
 		}
 	}
@@ -484,6 +540,7 @@ func (s *Store) applyChangeTx(ctx context.Context, tx pgx.Tx, tenantID string, c
 	}
 	diff, err := json.Marshal(map[string]any{
 		"application_id": ch.AppID, "from": ch.From, "to": ch.To, "decision": ch.Decision, "has_note": ch.Note != "",
+		"reopened": ch.Reopen != nil, "emailed": ch.Message != nil || ch.Email != nil,
 	})
 	if err != nil {
 		return fmt.Errorf("appstore: encode audit: %w", err)

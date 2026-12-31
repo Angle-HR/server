@@ -386,6 +386,21 @@ type MeView struct {
 	CompanyAddress string   `json:"company_address"`
 	Roles          []string `json:"roles"`
 	Permissions    []string `json:"permissions"`
+	// Features are what this version of the API can do that an earlier one could not. A client released before or
+	// after the server uses it to offer only what will be accepted.
+	Features []string `json:"features"`
+}
+
+// Features lists the additions a client may need to look for. Names are never reused for something else.
+var Features = []string{
+	"silent_decisions",          // `notify` on decisions
+	"scheduled_decision_emails", // `schedule_at` on the message of a decision
+	"reopen_decisions",          // stage moves out of Hired and Disqualified, `keep_email`
+	"event_details",             // `title` and `type` on interviews
+	"template_sharing",          // `stages` and `visibility` on email templates
+	"template_variables",        // every placeholder of the composer, and fallbacks, in email templates
+	"assignees",                 // PUT /jobs/{id}/applications/{app_id}/assignees, `assignee_ids` on applications
+	"candidate_changes",         // edit, move, copy, delete and restore an application; `can_*` on its detail
 }
 
 // Me returns the caller's company roles and the permissions they add up to, so the client can show only the
@@ -397,7 +412,7 @@ func (s *Service) Me(c Caller) MeView {
 	}
 	sort.Strings(perms)
 	roles := append([]string{}, c.Roles...)
-	return MeView{UserID: c.UserID, CompanyName: c.CompanyName, CompanyAddress: c.CompanyAddress, Roles: roles, Permissions: perms}
+	return MeView{UserID: c.UserID, CompanyName: c.CompanyName, CompanyAddress: c.CompanyAddress, Roles: roles, Permissions: perms, Features: Features}
 }
 
 // MaxExportRows bounds one export.

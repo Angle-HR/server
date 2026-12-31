@@ -19,31 +19,35 @@ var (
 
 // ---- templates ----
 
-const templateCols = `id::text, name, subject, body, updated_at`
+const templateCols = `id::text, name, subject, body, updated_at, stages, visibility, COALESCE(created_by::text, '')`
+
+// Somebody else's own template does not exist for the actor.
+const templateSeen = `(visibility = 'everyone' OR created_by = NULLIF($2, '')::uuid)`
 
 func scanTemplate(row pgx.Row) (*applications.Template, error) {
 	var t applications.Template
-	if err := row.Scan(&t.ID, &t.Name, &t.Subject, &t.Body, &t.UpdatedAt); err != nil {
+	if err := row.Scan(&t.ID, &t.Name, &t.Subject, &t.Body, &t.UpdatedAt, &t.Stages, &t.Visibility, &t.CreatedBy); err != nil {
 		return nil, err
 	}
 	return &t, nil
 }
 
 // Templates implements applications.MessageStore.
-func (s *Store) Templates(ctx context.Context, tenantID string) ([]applications.Template, error) {
+func (s *Store) Templates(ctx context.Context, tenantID, actorID string) ([]applications.Template, error) {
 	out := []applications.Template{}
 	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT `+templateCols+` FROM hiring.app_email_templates WHERE tenant_id = $1::uuid ORDER BY lower(name)`, tenantID)
+		rows, err := tx.Query(ctx, `SELECT `+templateCols+` FROM hiring.app_email_templates
+WHERE tenant_id = $1::uuid AND `+templateSeen+` ORDER BY lower(name), id`, tenantID, actorID)
 		if err != nil {
 			return fmt.Errorf("appstore: list templates: %w", err)
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var t applications.Template
-			if err = rows.Scan(&t.ID, &t.Name, &t.Subject, &t.Body, &t.UpdatedAt); err != nil {
+			t, err := scanTemplate(rows)
+			if err != nil {
 				return fmt.Errorf("appstore: scan template: %w", err)
 			}
-			out = append(out, t)
+			out = append(out, *t)
 		}
 		return rows.Err()
 	})
@@ -51,11 +55,12 @@ func (s *Store) Templates(ctx context.Context, tenantID string) ([]applications.
 }
 
 // Template implements applications.MessageStore.
-func (s *Store) Template(ctx context.Context, tenantID, id string) (*applications.Template, error) {
+func (s *Store) Template(ctx context.Context, tenantID, actorID, id string) (*applications.Template, error) {
 	var t *applications.Template
 	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		var err error
-		t, err = scanTemplate(tx.QueryRow(ctx, `SELECT `+templateCols+` FROM hiring.app_email_templates WHERE id = $1::uuid AND tenant_id = $2::uuid`, id, tenantID))
+		t, err = scanTemplate(tx.QueryRow(ctx, `SELECT `+templateCols+` FROM hiring.app_email_templates
+WHERE id = $3::uuid AND tenant_id = $1::uuid AND `+templateSeen, tenantID, actorID, id))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -65,13 +70,14 @@ func (s *Store) Template(ctx context.Context, tenantID, id string) (*application
 }
 
 // CreateTemplate implements applications.MessageStore.
-func (s *Store) CreateTemplate(ctx context.Context, tenantID, actorID, name, subject, body string) (*applications.Template, error) {
+func (s *Store) CreateTemplate(ctx context.Context, tenantID, actorID string, in applications.TemplateInput) (*applications.Template, error) {
 	var t *applications.Template
 	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		var err error
 		t, err = scanTemplate(tx.QueryRow(ctx, `
-INSERT INTO hiring.app_email_templates (tenant_id, name, subject, body, created_by)
-VALUES ($1::uuid, $2, $3, $4, NULLIF($5, '')::uuid) RETURNING `+templateCols, tenantID, name, subject, body, actorID))
+INSERT INTO hiring.app_email_templates (tenant_id, created_by, name, subject, body, stages, visibility)
+VALUES ($1::uuid, NULLIF($2, '')::uuid, $3, $4, $5, COALESCE($6::text[], '{}'), COALESCE($7::text, 'everyone')) RETURNING `+templateCols,
+			tenantID, actorID, in.Name, in.Subject, in.Body, in.Stages, in.Visibility))
 		if err != nil {
 			if mapPgError(err) == ErrConflict {
 				return applications.ErrExists
@@ -84,13 +90,15 @@ VALUES ($1::uuid, $2, $3, $4, NULLIF($5, '')::uuid) RETURNING `+templateCols, te
 }
 
 // UpdateTemplate implements applications.MessageStore.
-func (s *Store) UpdateTemplate(ctx context.Context, tenantID, id, name, subject, body string) (*applications.Template, error) {
+func (s *Store) UpdateTemplate(ctx context.Context, tenantID, actorID, id string, in applications.TemplateInput) (*applications.Template, error) {
 	var t *applications.Template
 	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		var err error
 		t, err = scanTemplate(tx.QueryRow(ctx, `
-UPDATE hiring.app_email_templates SET name = $3, subject = $4, body = $5, updated_at = now()
-WHERE id = $1::uuid AND tenant_id = $2::uuid RETURNING `+templateCols, id, tenantID, name, subject, body))
+UPDATE hiring.app_email_templates SET name = $4, subject = $5, body = $6, stages = COALESCE($7::text[], stages),
+       visibility = COALESCE($8::text, visibility), updated_at = now()
+WHERE id = $3::uuid AND tenant_id = $1::uuid AND `+templateSeen+` RETURNING `+templateCols,
+			tenantID, actorID, id, in.Name, in.Subject, in.Body, in.Stages, in.Visibility))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -106,9 +114,10 @@ WHERE id = $1::uuid AND tenant_id = $2::uuid RETURNING `+templateCols, id, tenan
 }
 
 // DeleteTemplate implements applications.MessageStore.
-func (s *Store) DeleteTemplate(ctx context.Context, tenantID, id string) error {
+func (s *Store) DeleteTemplate(ctx context.Context, tenantID, actorID, id string) error {
 	return s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `DELETE FROM hiring.app_email_templates WHERE id = $1::uuid AND tenant_id = $2::uuid`, id, tenantID)
+		tag, err := tx.Exec(ctx, `DELETE FROM hiring.app_email_templates WHERE id = $3::uuid AND tenant_id = $1::uuid AND `+templateSeen,
+			tenantID, actorID, id)
 		if err != nil {
 			return fmt.Errorf("appstore: delete template: %w", err)
 		}
@@ -155,7 +164,7 @@ INSERT INTO hiring.app_messages
 SELECT $1::uuid, a.job_id, a.id, NULLIF($3, '')::uuid,
        (SELECT id FROM hiring.app_email_templates WHERE id = NULLIF($4, '')::uuid AND tenant_id = $1::uuid),
        $5, $6, $7, $8, $9, $10, $12, $13, $14
-FROM hiring.applications a WHERE a.id = $2::uuid AND a.tenant_id = $1::uuid AND a.job_id = $11::uuid
+FROM hiring.applications a WHERE a.id = $2::uuid AND a.tenant_id = $1::uuid AND a.job_id = $11::uuid AND a.deleted_at IS NULL
 RETURNING id::text, COALESCE(sender_id::text, ''), COALESCE(template_id::text, ''), subject, body, status, scheduled_at, sent_at, created_at, last_error`
 
 const quotaSQL = `
@@ -271,15 +280,17 @@ WHERE id = $1::uuid AND application_id = $2::uuid AND tenant_id = $3::uuid
   AND status IN ('scheduled', 'queued') AND (lease_until IS NULL OR lease_until < now())
 RETURNING status`, id, appID, tenantID).Scan(&status)
 		if errors.Is(err, pgx.ErrNoRows) {
-			var exists bool
-			if qerr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM hiring.app_messages WHERE id = $1::uuid AND application_id = $2::uuid AND tenant_id = $3::uuid)`,
-				id, appID, tenantID).Scan(&exists); qerr != nil {
+			qerr := tx.QueryRow(ctx, `SELECT status FROM hiring.app_messages WHERE id = $1::uuid AND application_id = $2::uuid AND tenant_id = $3::uuid`,
+				id, appID, tenantID).Scan(&status)
+			switch {
+			case errors.Is(qerr, pgx.ErrNoRows):
+				return ErrNotFound
+			case qerr != nil:
 				return fmt.Errorf("appstore: find message: %w", qerr)
+			case status == applications.MsgCancelled:
+				return nil // reopening the application may have cancelled it a moment ago
 			}
-			if exists {
-				return applications.ErrNotCancellable
-			}
-			return ErrNotFound
+			return applications.ErrNotCancellable
 		}
 		if err != nil {
 			return fmt.Errorf("appstore: cancel message: %w", err)
@@ -288,14 +299,47 @@ RETURNING status`, id, appID, tenantID).Scan(&status)
 	})
 }
 
+// The messages written with a decision are the ones its timeline entry says so of.
+const cancelDecisionMessagesSQL = `
+UPDATE hiring.app_messages m SET status = 'cancelled', secret = ''
+WHERE m.application_id = $1::uuid AND m.tenant_id = $2::uuid AND m.status IN ('scheduled', 'queued')
+  AND (m.lease_until IS NULL OR m.lease_until < now())
+  AND EXISTS (SELECT 1 FROM hiring.app_events e
+              WHERE e.application_id = m.application_id AND e.tenant_id = m.tenant_id AND e.type = 'message_queued'
+                AND e.data->>'message_id' = m.id::text AND e.data @> '{"with_decision": true}')
+RETURNING m.id::text`
+
+// cancelDecisionEmails stops what has not gone out yet of the emails about a decision that is being undone.
+func cancelDecisionEmails(ctx context.Context, tx pgx.Tx, tenantID, jobID, appID, actorID string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM hiring.email_outbox WHERE application_id = $1::uuid AND tenant_id = $2::uuid
+  AND status = 'pending' AND kind IN ('application_rejected', 'application_hired')`, appID, tenantID); err != nil {
+		return fmt.Errorf("appstore: drop decision email: %w", err)
+	}
+	rows, err := tx.Query(ctx, cancelDecisionMessagesSQL, appID, tenantID)
+	if err != nil {
+		return fmt.Errorf("appstore: cancel decision messages: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("appstore: cancel decision messages: %w", err)
+	}
+	for _, id := range ids {
+		if err = insertEvent(ctx, tx, tenantID, jobID, appID, actorID, applications.EventMessageCancelled, map[string]any{"message_id": id}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ---- the sender's side ----
 
-// A message waits while its application is withdrawn: a candidate who withdrew is not written to.
+// A message waits while its application is withdrawn or deleted: a candidate who withdrew is not written to, and one
+// deleted may be restored, or is erased with the message.
 const leaseMessagesSQL = `
 UPDATE hiring.app_messages m SET attempts = m.attempts + 1, lease_until = $2::timestamptz + make_interval(secs => $4::float8)
 FROM (SELECT m2.id FROM hiring.app_messages m2 JOIN hiring.applications a ON a.id = m2.application_id
       WHERE m2.tenant_id = $1::uuid AND m2.status IN ('scheduled', 'queued') AND m2.scheduled_at <= $2
-        AND (m2.lease_until IS NULL OR m2.lease_until < $2) AND a.status <> 'withdrawn'
+        AND (m2.lease_until IS NULL OR m2.lease_until < $2) AND a.status <> 'withdrawn' AND a.deleted_at IS NULL
       ORDER BY m2.scheduled_at LIMIT $3 FOR UPDATE OF m2 SKIP LOCKED) due,
      hiring.applications a
 WHERE m.id = due.id AND a.id = m.application_id

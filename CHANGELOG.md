@@ -9,6 +9,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Edit, move, copy and delete candidates (migration `000033`, feature `candidate_changes`). Under `/jobs/{id}/applications/{app_id}`:
+  - `PATCH` puts right the name, email and phone (E.164), in the application and its answers. Writes `candidate_edited` to the timeline with old and new values, and the fields to the audit log. Returns the application.
+  - `POST /job` `{job_id}` moves it to another published or paused job, into Applied, with its notes, emails, interviews, offers and timeline. A disqualified candidate is reopened. Withdrawn, hired, flagged ones and ones with an offer out are refused. `DELETE /job`, asked of the new job, takes it back within 15 minutes, decision and reapply block included.
+  - `POST /copy` `{job_id}` copies what the candidate sent (details, answers, files; no special category answers) to another job and returns `{id}`. Its maker can delete the copy within 15 minutes.
+  - `DELETE` hides it, and retention erases it 30 days later. `POST /restore` brings it back before then. Needs `job.manage_any`; a restore also by whoever deleted it.
+  - The detail gains `can_edit`, `can_change_job` and `can_delete`. A deleted candidate can apply again at once (the one-per-email index now skips deleted rows).
+- What the hiring screens could not do yet (migration `000032`). `GET /hiring/me` returns `features`, so a client knows what the server it talks to accepts:
+  - `silent_decisions`: `notify: false` on the status, review, stage and bulk stage endpoints decides without any email. Not together with `message`.
+  - `scheduled_decision_emails`: `schedule_at` on the message of a decision, a minute to 90 days ahead.
+  - `reopen_decisions`: a stage move out of Disqualified, or out of Hired, reopens the application (decision 1 of the ATS plan, changed). `keep_email: true` lets an email about the decision that still waits go out.
+  - `event_details`: `title` and `type` (`phone`, `interview`, `internal`) on interviews. Candidates are never emailed about an internal meeting.
+  - `template_sharing`: `stages` and `visibility` (`me` or `everyone`) on email templates, and `created_by`. A private template exists only for its author.
+  - `template_variables`: every placeholder of the web app's composer, and fallbacks (`{{first_name|there}}`), in templates and emails.
+  - `assignees`: `PUT /jobs/{id}/applications/{app_id}/assignees`, and `assignee_ids` on applications.
 - Candidate export. `POST /jobs/{id}/applications/export` returns the chosen applications (`application_ids`, 5000 at most) as CSV or JSON: name, email, stage, country and application date only. Needs `job.export` (Founder and HR 1). Every export writes `application.exported` to the job's audit trail, in the same transaction as the read, with who made it and which applications it held.
 - Attachments on candidate emails (ATS plan, phase 3). `GET`/`POST /jobs/{id}/applications/{app_id}/email-attachments` (multipart `file`; PDF, .docx, PNG, JPEG or text up to 5 MB, content checked against the name and scanned for malware) and `DELETE .../{attachment_id}`; `attachment_ids` (at most 3) on the email, decision message and preview requests. Message history lists each email's files. `hiring-outbox` needs the regional bucket and sends multipart/mixed mail. Migration `000030`; retention and company deletion remove the files.
 - Offers and signing (ATS plan, phase 5). Under `/jobs/{id}/applications/{app_id}/offers`: `GET`/`POST`, `PATCH /{offer_id}` (drafts), `POST /{offer_id}/send` and `/withdraw`, `GET /{offer_id}/audit` and `/document`; `GET`/`POST /hiring/offer-templates`, `PUT`/`DELETE /hiring/offer-templates/{template_id}`. Candidates use single-use links, `GET /public/offers/{token}`, `POST .../sign`, `POST .../decline`, `GET .../document` (no sign-in). Signing records the typed name, consent, document hash, IP and user agent, hires the candidate in the same transaction, emails a confirmation and writes a signed PDF to the regional bucket. Migration `000029` (also `app_messages.secret` and `job_title`); `hiring-outbox` needs `APP_URL` to make offer links. The web BFF routes the new paths to the applications service. New dependency `github.com/go-pdf/fpdf`. See `docs/ATS_BACKEND_PLAN.md` and `scripts/e2e-offers.sh`.
@@ -20,6 +34,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Individual accounts can hire: finishing individual onboarding creates a personal organization (`accounts.organizations.kind = 'individual'`), reviewed through the admin verification queue (`case_type: individual`). The compliance step asks individuals for the industry only; `POST /onboarding/complete` returns `organization`; `GET /organization/verification` returns `kind`. `cmd/org-backfill-individuals` migrates existing accounts. `org.*` events carry `company_kind`. See `docs/microservices/individual-accounts.md`.
 
 ### Changed (small fixes)
+- `GET /hiring/disqualification-reasons` lists the 16 reasons of the design. The five codes it no longer lists (`not_a_fit`, `lacks_skills`, `location`, `failed_screening`, `no_response`) are still accepted.
+- An email whose placeholder has neither a value nor a fallback is refused, unless it is one that can be left out (`last_name`, `sender_title`, `sender_phone`, `interviewer_title`).
+- Cancelling an email that is already cancelled answers 204, not 409.
 - `waitlist:read` and `waitlist:write` are deleted from `admin.permissions` and every role (migration `global_registry/000015`).
 - Admin audit rows store the bare client IP; older `ip:port` rows are rewritten (migration `global_registry/000016`, IPv6 aware).
 - `APP_URL` and `ADMIN_APP_URL` are the only source of email link origins; `cmd/notifications`, `cmd/email-worker` and `cmd/hiring-outbox` refuse to start without them (https) in staging and production.

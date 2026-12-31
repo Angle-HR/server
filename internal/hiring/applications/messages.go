@@ -54,6 +54,29 @@ type Template struct {
 	Subject   string    `json:"subject"`
 	Body      string    `json:"body"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Stages are the stage kinds the template is meant for, or StageAll. Empty when nobody said.
+	Stages []string `json:"stages"`
+	// Visibility is VisibleToMe or VisibleToEveryone.
+	Visibility string `json:"visibility"`
+	CreatedBy  string `json:"created_by,omitempty"`
+}
+
+// Who sees a template, and the stage value that stands for every stage.
+const (
+	VisibleToMe       = "me"
+	VisibleToEveryone = "everyone"
+	StageAll          = "all"
+)
+
+var templateStages = []string{StageAll, KindApplied, KindShortlisted, KindInterview, KindOffer, KindHired, KindDisqualified, KindCustom}
+
+// TemplateInput is what a person saves as a template.
+type TemplateInput struct {
+	Name, Subject, Body string
+	// Stages and Visibility, when nil, are left as they are; a new template is then for no stage in particular and
+	// for everyone.
+	Stages     *[]string
+	Visibility *string
 }
 
 // Message is an email to a candidate, as the history shows it.
@@ -91,13 +114,14 @@ type NewMessage struct {
 	Enforce bool
 }
 
-// MessageStore is the part of the store that keeps templates, messages and the reply-to address.
+// MessageStore is the part of the store that keeps templates, messages and the reply-to address. A template that is
+// somebody else's own does not exist for actorID: it is not listed, read, changed or deleted.
 type MessageStore interface {
-	Templates(ctx context.Context, tenantID string) ([]Template, error)
-	Template(ctx context.Context, tenantID, id string) (*Template, error)
-	CreateTemplate(ctx context.Context, tenantID, actorID, name, subject, body string) (*Template, error)
-	UpdateTemplate(ctx context.Context, tenantID, id, name, subject, body string) (*Template, error)
-	DeleteTemplate(ctx context.Context, tenantID, id string) error
+	Templates(ctx context.Context, tenantID, actorID string) ([]Template, error)
+	Template(ctx context.Context, tenantID, actorID, id string) (*Template, error)
+	CreateTemplate(ctx context.Context, tenantID, actorID string, in TemplateInput) (*Template, error)
+	UpdateTemplate(ctx context.Context, tenantID, actorID, id string, in TemplateInput) (*Template, error)
+	DeleteTemplate(ctx context.Context, tenantID, actorID, id string) error
 	ReplyTo(ctx context.Context, tenantID string) (string, error)
 	SetReplyTo(ctx context.Context, tenantID, actorID, replyTo string) error
 	QueueMessage(ctx context.Context, tenantID string, m *NewMessage) (*Message, error)
@@ -112,19 +136,71 @@ func (s *Service) messages() (MessageStore, error) {
 	return s.Mail, nil
 }
 
-// Placeholders a template or a message may use, written {{name}}.
-var Placeholders = []string{"candidate_name", "job_title", "company", "sender_name"}
+// Placeholders a template or a message may use, written {{name}}, or {{name|text}} to say what stands there when
+// there is no value. The service fills those it knows (placeholderValues); the others are filled by the person
+// writing the email, before it is sent.
+var Placeholders = []string{
+	"candidate_name", "full_name", "first_name", "last_name", "job_title", "company", "company_name", "sender_name",
+	"sender_title", "sender_phone", "interview_date", "duration", "meeting_link", "booking_link", "interviewer_name",
+	"interviewer_title", "privacy_notice_link", "careers_page",
+}
 
-var placeholderRe = regexp.MustCompile(`\{\{\s*([a-zA-Z_]*)\s*\}\}`)
+// optionalPlaceholders are left out of an email when they have no value. Any other stops it.
+var optionalPlaceholders = []string{"last_name", "sender_title", "sender_phone", "interviewer_title"}
+
+var (
+	placeholderRe = regexp.MustCompile(`\{\{\s*([a-zA-Z_]*)\s*\}\}`)
+	variableRe    = regexp.MustCompile(`\{\{\s*([a-zA-Z0-9_]*)\s*(?:\|([^{}]*))?\}\}`)
+)
 
 // checkPlaceholders returns the first unknown placeholder, or "".
 func checkPlaceholders(text string) string {
-	for _, m := range placeholderRe.FindAllStringSubmatch(text, -1) {
+	for _, m := range variableRe.FindAllStringSubmatch(text, -1) {
 		if !contains(Placeholders, m[1]) {
 			return "{{" + m[1] + "}}"
 		}
 	}
 	return ""
+}
+
+// fill puts each placeholder's value in the text, or else its own fallback. It returns the first one that has
+// neither and cannot be left out. A line that only held placeholders which came out empty goes with them, so a
+// signature has no gap in it. Like Render it replaces in one pass: a value cannot add a placeholder.
+func fill(text string, vals map[string]string) (filled, missing string) {
+	lines := strings.Split(text, "\n")
+	out := lines[:0]
+	for _, line := range lines {
+		got := variableRe.ReplaceAllStringFunc(line, func(m string) string {
+			p := variableRe.FindStringSubmatch(m)
+			if v := strings.TrimSpace(vals[p[1]]); v != "" {
+				return v
+			}
+			if !strings.Contains(m, "|") && !contains(optionalPlaceholders, p[1]) && missing == "" {
+				missing = p[1]
+			}
+			return p[2]
+		})
+		if got != line && strings.TrimSpace(got) == "" {
+			continue
+		}
+		out = append(out, got)
+	}
+	return strings.Join(out, "\n"), missing
+}
+
+// placeholderValues are the placeholders the service fills by itself.
+func (s *Service) placeholderValues(st *ChangeState, sender string) map[string]string {
+	vals := map[string]string{
+		"candidate_name": st.Name, "full_name": st.Name, "job_title": st.JobTitle,
+		"company": st.Company, "company_name": st.Company, "sender_name": sender,
+	}
+	if names := strings.Fields(st.Name); len(names) > 0 {
+		vals["first_name"], vals["last_name"] = names[0], strings.Join(names[1:], " ")
+	}
+	if s.NoticeURL != nil && st.PublicID != "" {
+		vals["privacy_notice_link"] = s.NoticeURL(st.PublicID)
+	}
+	return vals
 }
 
 // Render fills the placeholders. A value cannot add a placeholder of its own: the text is replaced in one pass.
@@ -164,22 +240,40 @@ func (s *Service) Templates(ctx context.Context, c Caller) ([]Template, error) {
 	if !readers(c) {
 		return nil, forbidden("you cannot view email templates")
 	}
-	return m.Templates(ctx, c.OrgID)
+	return m.Templates(ctx, c.OrgID, c.UserID)
 }
 
-func (s *Service) cleanTemplate(name, subject, body string) (n, sub, b string, err error) {
-	if n, err = cleanName(name, MaxTemplateName, "name"); err != nil {
-		return
+func cleanTemplate(in TemplateInput) (TemplateInput, error) {
+	var err error
+	if in.Name, err = cleanName(in.Name, MaxTemplateName, "name"); err != nil {
+		return in, err
 	}
-	if sub, err = cleanSubject(subject); err != nil {
-		return
+	if in.Subject, err = cleanSubject(in.Subject); err != nil {
+		return in, err
 	}
-	b, err = cleanText("body", body, MaxTemplateBody)
-	return
+	if in.Body, err = cleanText("body", in.Body, MaxTemplateBody); err != nil {
+		return in, err
+	}
+	if in.Stages != nil {
+		stages := []string{}
+		for _, k := range *in.Stages {
+			if !contains(templateStages, k) {
+				return in, invalid("stages", "choose from "+strings.Join(templateStages, ", "))
+			}
+			if !contains(stages, k) {
+				stages = append(stages, k)
+			}
+		}
+		in.Stages = &stages
+	}
+	if in.Visibility != nil && *in.Visibility != VisibleToMe && *in.Visibility != VisibleToEveryone {
+		return in, invalid("visibility", "visibility must be me or everyone")
+	}
+	return in, nil
 }
 
 // CreateTemplate adds a template. Needs job.manage_any.
-func (s *Service) CreateTemplate(ctx context.Context, c Caller, name, subject, body string) (*Template, error) {
+func (s *Service) CreateTemplate(ctx context.Context, c Caller, in TemplateInput) (*Template, error) {
 	m, err := s.messages()
 	if err != nil {
 		return nil, err
@@ -187,18 +281,19 @@ func (s *Service) CreateTemplate(ctx context.Context, c Caller, name, subject, b
 	if !has(c, rbac.JobManageAny) {
 		return nil, forbidden("you cannot manage email templates")
 	}
-	n, sub, b, err := s.cleanTemplate(name, subject, body)
-	if err != nil {
+	if in, err = cleanTemplate(in); err != nil {
 		return nil, err
 	}
-	if list, lerr := m.Templates(ctx, c.OrgID); lerr == nil && len(list) >= MaxTemplates {
+	if list, lerr := m.Templates(ctx, c.OrgID, c.UserID); lerr == nil && len(list) >= MaxTemplates {
 		return nil, invalid("name", fmt.Sprintf("a company can have at most %d templates", MaxTemplates))
 	}
-	return m.CreateTemplate(ctx, c.OrgID, c.UserID, n, sub, b)
+	return m.CreateTemplate(ctx, c.OrgID, c.UserID, in)
 }
 
-// UpdateTemplate replaces a template's name, subject and body.
-func (s *Service) UpdateTemplate(ctx context.Context, c Caller, id, name, subject, body string) (*Template, error) {
+// UpdateTemplate replaces a template's name, subject and body, and its stages and visibility when they are given.
+// Only the person who made a template can keep it to themselves: nobody takes one away from the team, or hides it
+// from its author.
+func (s *Service) UpdateTemplate(ctx context.Context, c Caller, id string, in TemplateInput) (*Template, error) {
 	m, err := s.messages()
 	if err != nil {
 		return nil, err
@@ -209,11 +304,19 @@ func (s *Service) UpdateTemplate(ctx context.Context, c Caller, id, name, subjec
 	if !formschema.IsUUID(id) {
 		return nil, ErrNotFound
 	}
-	n, sub, b, err := s.cleanTemplate(name, subject, body)
-	if err != nil {
+	if in, err = cleanTemplate(in); err != nil {
 		return nil, err
 	}
-	return m.UpdateTemplate(ctx, c.OrgID, id, n, sub, b)
+	if in.Visibility != nil && *in.Visibility == VisibleToMe {
+		t, err := m.Template(ctx, c.OrgID, c.UserID, id)
+		if err != nil {
+			return nil, err
+		}
+		if t.CreatedBy == "" || t.CreatedBy != c.UserID {
+			return nil, invalid("visibility", "only the person who made this template can keep it to themselves")
+		}
+	}
+	return m.UpdateTemplate(ctx, c.OrgID, c.UserID, id, in)
 }
 
 // DeleteTemplate removes a template; messages already sent from it keep their text.
@@ -228,7 +331,7 @@ func (s *Service) DeleteTemplate(ctx context.Context, c Caller, id string) error
 	if !formschema.IsUUID(id) {
 		return ErrNotFound
 	}
-	return m.DeleteTemplate(ctx, c.OrgID, id)
+	return m.DeleteTemplate(ctx, c.OrgID, c.UserID, id)
 }
 
 // ReplyTo returns the address replies to candidate emails go to ("" when none is set).
@@ -290,7 +393,7 @@ func (s *Service) compose(ctx context.Context, c Caller, st *ChangeState, in Mes
 		if !formschema.IsUUID(in.TemplateID) {
 			return nil, "", invalid("template_id", "unknown template")
 		}
-		t, terr := m.Template(ctx, c.OrgID, in.TemplateID)
+		t, terr := m.Template(ctx, c.OrgID, c.UserID, in.TemplateID)
 		if errors.Is(terr, ErrNotFound) {
 			return nil, "", invalid("template_id", "unknown template")
 		}
@@ -318,16 +421,43 @@ func (s *Service) compose(ctx context.Context, c Caller, st *ChangeState, in Mes
 			sender = n[c.UserID]
 		}
 	}
-	vals := map[string]string{"candidate_name": st.Name, "job_title": st.JobTitle, "company": st.Company, "sender_name": sender}
-	out := &Preview{Subject: cleanHeaderText(Render(sub, vals)), Body: Render(b, vals)}
+	vals := s.placeholderValues(st, sender)
+	sub, missing := fill(sub, vals)
+	if missing != "" {
+		return nil, "", invalid("subject", noValue(missing))
+	}
+	if b, missing = fill(b, vals); missing != "" {
+		return nil, "", invalid("body", noValue(missing))
+	}
+	out := &Preview{Subject: cleanHeaderText(sub), Body: strings.TrimSpace(b)}
 	if out.Subject == "" || strings.TrimSpace(out.Body) == "" {
 		return nil, "", invalid("body", "the message is empty once the placeholders are filled")
 	}
 	if utf8.RuneCountInString(out.Subject) > MaxSubject {
 		return nil, "", invalid("subject", fmt.Sprintf("keep the subject under %d characters once filled", MaxSubject+1))
 	}
+	if utf8.RuneCountInString(out.Body) > MaxMessageBody {
+		return nil, "", invalid("body", fmt.Sprintf("keep this under %d characters once filled", MaxMessageBody+1))
+	}
 	reply, err := m.ReplyTo(ctx, c.OrgID)
 	return out, reply, err
+}
+
+func noValue(placeholder string) string {
+	return fmt.Sprintf("there is no value for {{%s}}; write it in, or say what to use instead: {{%s|text}}", placeholder, placeholder)
+}
+
+// sendTime works out when a message goes: now, or at the time asked for.
+func (s *Service) sendTime(field string, at *time.Time) (status string, when time.Time, err error) {
+	now := s.now().UTC()
+	if at == nil {
+		return MsgQueued, now, nil
+	}
+	when = at.UTC()
+	if when.Before(now.Add(MinScheduleSeconds*time.Second)) || when.After(now.AddDate(0, 0, MaxScheduleDays)) {
+		return "", when, invalid(field, fmt.Sprintf("choose a time between a minute and %d days from now", MaxScheduleDays))
+	}
+	return MsgScheduled, when, nil
 }
 
 // cleanHeaderText keeps a subject on one line.
@@ -381,16 +511,12 @@ func (s *Service) SendMessage(ctx context.Context, c Caller, jobID, appID string
 	if err != nil {
 		return nil, err
 	}
-	now := s.now().UTC()
-	nm := &NewMessage{JobID: jobID, AppID: appID, SenderID: c.UserID, TemplateID: in.TemplateID, Subject: p.Subject, Body: p.Body,
-		ReplyTo: reply, Company: st.Company, JobTitle: st.JobTitle, Status: MsgQueued, ScheduledAt: now, Enforce: true, AttachmentIDs: ids}
-	if in.ScheduleAt != nil {
-		at := in.ScheduleAt.UTC()
-		if at.Before(now.Add(MinScheduleSeconds*time.Second)) || at.After(now.AddDate(0, 0, MaxScheduleDays)) {
-			return nil, invalid("schedule_at", fmt.Sprintf("choose a time between a minute and %d days from now", MaxScheduleDays))
-		}
-		nm.Status, nm.ScheduledAt = MsgScheduled, at
+	status, when, err := s.sendTime("schedule_at", in.ScheduleAt)
+	if err != nil {
+		return nil, err
 	}
+	nm := &NewMessage{JobID: jobID, AppID: appID, SenderID: c.UserID, TemplateID: in.TemplateID, Subject: p.Subject, Body: p.Body,
+		ReplyTo: reply, Company: st.Company, JobTitle: st.JobTitle, Status: status, ScheduledAt: when, Enforce: true, AttachmentIDs: ids}
 	m, _ := s.messages()
 	return m.QueueMessage(ctx, c.OrgID, nm)
 }
@@ -435,8 +561,9 @@ func (s *Service) decisionMessage(ctx context.Context, c Caller, st *ChangeState
 	if in == nil {
 		return nil, nil
 	}
-	if in.ScheduleAt != nil {
-		return nil, invalid("message.schedule_at", "a message sent with a decision goes out now")
+	status, when, err := s.sendTime("message.schedule_at", in.ScheduleAt)
+	if err != nil {
+		return nil, err
 	}
 	p, reply, err := s.compose(ctx, c, st, *in)
 	if err != nil {
@@ -447,5 +574,5 @@ func (s *Service) decisionMessage(ctx context.Context, c Caller, st *ChangeState
 		return nil, err
 	}
 	return &NewMessage{JobID: jobID, AppID: appID, SenderID: c.UserID, TemplateID: in.TemplateID, Subject: p.Subject, Body: p.Body,
-		ReplyTo: reply, Company: st.Company, JobTitle: st.JobTitle, Status: MsgQueued, ScheduledAt: s.now().UTC(), AttachmentIDs: ids}, nil
+		ReplyTo: reply, Company: st.Company, JobTitle: st.JobTitle, Status: status, ScheduledAt: when, AttachmentIDs: ids}, nil
 }

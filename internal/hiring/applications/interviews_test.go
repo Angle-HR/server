@@ -219,6 +219,40 @@ func TestCancelAndComplete(t *testing.T) {
 	}
 }
 
+func TestInternalMeetingsNeverReachTheCandidate(t *testing.T) {
+	s, _, sc, _ := interviewSvc(t)
+	ctx := context.Background()
+	in := goodInterview(s)
+	in.Type, in.Title = TypeInternal, "  Debrief   on Ada "
+	iv, err := s.ScheduleInterview(ctx, decider(), job, app, in)
+	if err != nil || iv.Title != "Debrief on Ada" || iv.Type != TypeInternal || len(sc.msgs) != 0 {
+		t.Fatalf("%+v %v", iv, err)
+	}
+	in.Invite = true
+	if _, err = s.ScheduleInterview(ctx, decider(), job, app, in); !isCode(err, apperror.CodeValidationError) {
+		t.Errorf("invite: %v", err)
+	}
+	in.Type = "party"
+	if _, err = s.ScheduleInterview(ctx, decider(), job, app, in); !isCode(err, apperror.CodeValidationError) {
+		t.Errorf("unknown type: %v", err)
+	}
+	internal := TypeInternal
+	if _, err = s.UpdateInterview(ctx, decider(), job, app, sc.cur.ID, InterviewPatch{Type: &internal}); !isCode(err, apperror.CodeValidationError) {
+		t.Errorf("an interview the candidate may know of turned internal: %v", err)
+	}
+	sc.cur.Type = TypeInternal
+	if _, err = s.CancelInterview(ctx, decider(), job, app, sc.cur.ID, true, ""); err != nil || len(sc.msgs) != 0 {
+		t.Errorf("cancelled without telling them: %v %d", err, len(sc.msgs))
+	}
+	phone := TypePhone
+	if _, err = s.UpdateInterview(ctx, decider(), job, app, sc.cur.ID, InterviewPatch{Type: &phone, Invite: true}); err != nil || len(sc.msgs) != 1 {
+		t.Fatalf("made an interview, with an invite: %v %d", err, len(sc.msgs))
+	}
+	if strings.Contains(sc.msgs[0].Body+sc.msgs[0].ICS+sc.msgs[0].Subject, "Debrief") {
+		t.Error("the title is the team's")
+	}
+}
+
 type scopedJobs struct {
 	fakeJobs
 	only string

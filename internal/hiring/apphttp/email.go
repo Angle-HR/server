@@ -42,13 +42,14 @@ type (
 )
 
 // MessageRequest is an email to a candidate: a template, or a subject and body written for this message. A subject or
-// body that is sent overrides the template's. Placeholders: {{candidate_name}}, {{job_title}}, {{company}} and
-// {{sender_name}}.
+// body that is sent overrides the template's. The server fills {{candidate_name}} (or {{full_name}}), {{first_name}},
+// {{last_name}}, {{job_title}}, {{company}} (or {{company_name}}), {{sender_name}} and {{privacy_notice_link}}. The other
+// placeholders a template may hold are filled by whoever writes the email, or by their fallback: {{meeting_link|text}}.
 type MessageRequest struct {
 	TemplateID string `json:"template_id,omitempty"`
 	Subject    string `json:"subject,omitempty"`
 	Body       string `json:"body,omitempty"`
-	// ScheduleAt sends the message then (RFC 3339), between a minute and 90 days from now. Not with a decision.
+	// ScheduleAt sends the message then (RFC 3339), between a minute and 90 days from now.
 	ScheduleAt *time.Time `json:"schedule_at,omitempty"`
 	// AttachmentIDs are files uploaded with /email-attachments (at most 3).
 	AttachmentIDs []string `json:"attachment_ids,omitempty"`
@@ -192,6 +193,7 @@ func (h *Handler) cancelMessage(w http.ResponseWriter, r *http.Request) {
 // listTemplates godoc
 //
 //	@Summary		The company's email templates
+//	@Description	The team's, and the caller's own private ones.
 //	@Tags			hiring
 //	@Produce		json
 //	@Security		SessionCookie
@@ -211,9 +213,20 @@ func (h *Handler) listTemplates(w http.ResponseWriter, r *http.Request) {
 type TemplateRequest struct {
 	Name    string `json:"name"`
 	Subject string `json:"subject"`
-	// Body is plain text. Blank lines start a new paragraph. Placeholders: {{candidate_name}}, {{job_title}},
-	// {{company}}, {{sender_name}}.
+	// Body is plain text. Blank lines start a new paragraph. Placeholders, each also as {{name|fallback}}:
+	// {{candidate_name}}, {{full_name}}, {{first_name}}, {{last_name}}, {{job_title}}, {{company}}, {{company_name}},
+	// {{sender_name}}, {{sender_title}}, {{sender_phone}}, {{interview_date}}, {{duration}}, {{meeting_link}},
+	// {{booking_link}}, {{interviewer_name}}, {{interviewer_title}}, {{privacy_notice_link}}, {{careers_page}}.
 	Body string `json:"body"`
+	// Stages are the stage kinds the template is for: applied, shortlisted, interview, offer, hired, disqualified,
+	// custom, or all. Left out, they stay as they are.
+	Stages *[]string `json:"stages,omitempty"`
+	// Visibility is me or everyone (the default). Only the person who made a template can set it to me.
+	Visibility *string `json:"visibility,omitempty"`
+}
+
+func (t TemplateRequest) input() applications.TemplateInput {
+	return applications.TemplateInput{Name: t.Name, Subject: t.Subject, Body: t.Body, Stages: t.Stages, Visibility: t.Visibility}
 }
 
 // createTemplate godoc
@@ -239,14 +252,14 @@ func (h *Handler) createTemplate(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	out, err := svc.CreateTemplate(r.Context(), c, req.Name, req.Subject, req.Body)
+	out, err := svc.CreateTemplate(r.Context(), c, req.input())
 	finish(w, r, http.StatusCreated, out, err)
 }
 
 // updateTemplate godoc
 //
 //	@Summary		Replace an email template
-//	@Description	Needs job.manage_any. Messages already sent keep their text.
+//	@Description	Needs job.manage_any. Messages already sent keep their text. Somebody else's private template is not found.
 //	@Tags			hiring
 //	@Accept			json
 //	@Produce		json
@@ -268,7 +281,7 @@ func (h *Handler) updateTemplate(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	out, err := svc.UpdateTemplate(r.Context(), c, chi.URLParam(r, "template_id"), req.Name, req.Subject, req.Body)
+	out, err := svc.UpdateTemplate(r.Context(), c, chi.URLParam(r, "template_id"), req.input())
 	finish(w, r, http.StatusOK, out, err)
 }
 

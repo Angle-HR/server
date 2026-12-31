@@ -89,6 +89,7 @@ var deleteSQL = []string{
 	`DELETE FROM hiring.app_notes WHERE tenant_id = $1::uuid`,
 	`DELETE FROM hiring.app_application_tags WHERE tenant_id = $1::uuid`,
 	`DELETE FROM hiring.app_follows WHERE tenant_id = $1::uuid`,
+	`DELETE FROM hiring.app_assignees WHERE tenant_id = $1::uuid`,
 	`DELETE FROM hiring.applications WHERE tenant_id = $1::uuid`,
 	`DELETE FROM hiring.app_tags WHERE tenant_id = $1::uuid`,
 	`DELETE FROM hiring.app_job_stages WHERE tenant_id = $1::uuid`,

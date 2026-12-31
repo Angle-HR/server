@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/Angle-HR/server/pkg/apperror"
 	"github.com/Angle-HR/server/pkg/rbac"
@@ -26,6 +27,7 @@ type fakePipeline struct {
 	tagsSet       []string
 	followed      *bool
 	notesAuthor   string
+	assigned      []string
 }
 
 func newPipeline() *fakePipeline {
@@ -68,6 +70,14 @@ func (f *fakePipeline) EditNote(_ context.Context, _, _, _, _, author, body stri
 		return nil, ErrNotFound
 	}
 	return &Note{ID: note1, Body: body, Mine: true}, nil
+}
+
+func (f *fakePipeline) Assignees(context.Context, string, string, string) ([]string, error) {
+	return f.assigned, nil
+}
+func (f *fakePipeline) SetAssignees(_ context.Context, _, _, _, _ string, ids []string) ([]string, error) {
+	f.assigned = ids
+	return ids, nil
 }
 
 func pipelineSvc(t *testing.T, role string) (*Service, *fakeStore, *fakePipeline) {
@@ -116,17 +126,147 @@ func TestMoveToSameStageIsANoOp(t *testing.T) {
 	}
 }
 
-func TestFlaggedAndFinalApplicationsDoNotMove(t *testing.T) {
+func TestFlaggedAndWithdrawnApplicationsDoNotMove(t *testing.T) {
 	s, _, p := pipelineSvc(t, "")
 	p.status = StatusFlagged
 	if _, err := s.MoveStage(context.Background(), decider(), job, app, MoveInput{StageID: stageInter}); !errors.Is(err, ErrReviewRequired) {
 		t.Errorf("flagged: %v", err)
 	}
-	for _, st := range []string{StatusRejected, StatusHired, StatusWithdrawn} {
-		p.status = st
-		if _, err := s.MoveStage(context.Background(), decider(), job, app, MoveInput{StageID: stageInter}); !errors.Is(err, ErrInvalidTransition) {
-			t.Errorf("%s: %v", st, err)
+	p.status = StatusWithdrawn
+	for _, to := range []string{stageInter, stageHired} {
+		if _, err := s.MoveStage(context.Background(), decider(), job, app, MoveInput{StageID: to}); !errors.Is(err, ErrInvalidTransition) {
+			t.Errorf("withdrawn to %s: %v", to, err)
 		}
+	}
+}
+
+func TestReopenARejectedApplication(t *testing.T) {
+	s, st, p := pipelineSvc(t, "")
+	ctx := context.Background()
+	p.status, p.stageID, st.state.Status = StatusRejected, stageDisq, StatusRejected
+	for stage, want := range map[string]string{stageInter: StatusInReview, stageApplied: StatusReceived, stageHired: StatusHired} {
+		st.changes = nil
+		res, err := s.MoveStage(ctx, decider(), job, app, MoveInput{StageID: stage, KeepEmail: stage == stageInter})
+		if err != nil || res.Status != want || res.StageID != stage {
+			t.Fatalf("%s: %+v %v", want, res, err)
+		}
+		ch := st.changes[0]
+		if ch.From != StatusRejected || ch.To != want || ch.Reopen == nil || ch.Reopen.EmailHMAC == "" || ch.Reopen.KeepEmail != (stage == stageInter) || ch.Block != nil {
+			t.Errorf("%s: change %+v", want, ch)
+		}
+		if (ch.Email != nil) != (want == StatusHired) {
+			t.Errorf("%s: only the new decision is emailed: %+v", want, ch.Email)
+		}
+	}
+	if len(p.moved) != 0 {
+		t.Error("reopening is a change of status, not a plain move")
+	}
+	if _, err := s.MoveStage(ctx, decider(), job, app, MoveInput{StageID: stageDisq, Reason: "other"}); !errors.Is(err, ErrInvalidTransition) {
+		t.Errorf("disqualified twice: %v", err)
+	}
+	// reopened by somebody else in the meantime
+	st.state.Status = StatusInReview
+	if _, err := s.MoveStage(ctx, decider(), job, app, MoveInput{StageID: stageInter}); !errors.Is(err, ErrStale) {
+		t.Errorf("stale: %v", err)
+	}
+}
+
+func TestReopenAHire(t *testing.T) {
+	s, st, p := pipelineSvc(t, "")
+	ctx := context.Background()
+	p.status, p.stageID, st.state.Status = StatusHired, stageHired, StatusHired
+	at := s.now().Add(-time.Hour)
+	st.state.DecidedAt, st.state.DecidedBy = &at, owner
+	if _, err := s.MoveStage(ctx, decider(), job, app, MoveInput{StageID: stageInter}); !errors.Is(err, ErrHireLocked) {
+		t.Errorf("an hour later: %v", err)
+	}
+	items, err := s.BulkMoveStage(ctx, decider(), job, []string{app}, MoveInput{StageID: stageInter})
+	if err != nil || items[0].OK || items[0].Reason != "final" {
+		t.Errorf("bulk: %+v %v", items, err)
+	}
+	admin := caller(other, rbac.JobManageAny, rbac.JobViewAll)
+	if _, err = s.MoveStage(ctx, admin, job, app, MoveInput{StageID: stageInter}); err != nil {
+		t.Errorf("admin: %v", err)
+	}
+	if _, err = s.MoveStage(ctx, admin, job, app, MoveInput{StageID: stageDisq, Reason: "other"}); !errors.Is(err, ErrInvalidTransition) {
+		t.Errorf("hired straight to disqualified: %v", err)
+	}
+	// Undo, right after hiring them
+	at = s.now().Add(-time.Minute)
+	if _, err = s.MoveStage(ctx, decider(), job, app, MoveInput{StageID: stageInter}); err != nil {
+		t.Errorf("own hire a minute ago: %v", err)
+	}
+	if _, err = s.MoveStage(ctx, decider(), job, app, MoveInput{StageID: stageDisq, Reason: "other"}); err != nil {
+		t.Errorf("own hire of a disqualified candidate, undone: %v", err)
+	}
+	st.state.DecidedBy = other
+	if _, err = s.MoveStage(ctx, decider(), job, app, MoveInput{StageID: stageInter}); !errors.Is(err, ErrHireLocked) {
+		t.Errorf("somebody else's hire: %v", err)
+	}
+}
+
+func TestSilentMoves(t *testing.T) {
+	s, st, _ := pipelineSvc(t, "")
+	ctx, no := context.Background(), false
+	if _, err := s.MoveStage(ctx, decider(), job, app, MoveInput{StageID: stageDisq, Reason: "duplicate", Notify: &no}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.BulkMoveStage(ctx, decider(), job, []string{app}, MoveInput{StageID: stageHired, Notify: &no})
+	if err != nil || !items[0].OK {
+		t.Fatalf("%+v %v", items, err)
+	}
+	for _, ch := range st.changes {
+		if ch.Email != nil || ch.Message != nil {
+			t.Errorf("emailed: %+v", ch)
+		}
+	}
+	msg := &MessageInput{Subject: "s", Body: "b"}
+	if _, err = s.BulkMoveStage(ctx, decider(), job, []string{app}, MoveInput{StageID: stageHired, Notify: &no, Message: msg}); !isCode(err, apperror.CodeValidationError) {
+		t.Errorf("a message with no email fails as a whole: %v", err)
+	}
+}
+
+func TestReasonsOfferedAndRetired(t *testing.T) {
+	if len(DisqualifyReasons) != 16 {
+		t.Errorf("%d reasons", len(DisqualifyReasons))
+	}
+	for _, r := range DisqualifyReasons {
+		if len(r.Code) > 40 || !validReason(r.Code) { // applications_disqualify_reason_check
+			t.Errorf("%+v", r)
+		}
+	}
+	for _, code := range retiredReasons {
+		if !validReason(code) {
+			t.Errorf("%s is on existing applications", code)
+		}
+	}
+}
+
+func TestAssignees(t *testing.T) {
+	s, _, p := pipelineSvc(t, "interviewer")
+	ctx := context.Background()
+	left := "99999999-9999-4999-8999-999999999991"
+	p.assigned = []string{left}
+	asked := []string{}
+	inCompany := func(_ context.Context, id string) (bool, error) {
+		asked = append(asked, id)
+		return id == owner, nil
+	}
+	got, err := s.SetAssignees(ctx, decider(), job, app, []string{left, owner, owner}, inCompany)
+	if err != nil || len(got) != 2 || len(asked) != 1 {
+		t.Errorf("%v %v asked %v", got, err, asked)
+	}
+	if _, err = s.SetAssignees(ctx, decider(), job, app, []string{other}, inCompany); !isCode(err, apperror.CodeValidationError) {
+		t.Errorf("not of the company: %v", err)
+	}
+	if _, err = s.SetAssignees(ctx, decider(), job, app, []string{"x"}, inCompany); !isCode(err, apperror.CodeValidationError) {
+		t.Errorf("bad id: %v", err)
+	}
+	if _, err = s.SetAssignees(ctx, caller(other, rbac.JobViewAssigned), job, app, nil, inCompany); !isCode(err, apperror.CodeForbidden) {
+		t.Errorf("interviewer: %v", err)
+	}
+	if got, err = s.SetAssignees(ctx, decider(), job, app, nil, inCompany); err != nil || len(got) != 0 {
+		t.Errorf("clear: %v %v", got, err)
 	}
 }
 

@@ -67,6 +67,9 @@ const dueApplicationsSQL = `
 SELECT a.id::text, a.job_id::text,
        COALESCE((SELECT array_agg(f.id::text ORDER BY f.id) FROM hiring.application_files f
                  WHERE f.application_id = a.id AND f.tenant_id = a.tenant_id), '{}')::text[],
+       COALESCE((SELECT array_agg(f.job_id::text ORDER BY f.id) FROM hiring.application_files f
+                 WHERE f.application_id = a.id AND f.tenant_id = a.tenant_id), '{}')::text[],
+       a.deleted_at IS NOT NULL,
        (COALESCE((SELECT array_agg(o.pdf_key ORDER BY o.id) FROM hiring.app_offers o
                   WHERE o.application_id = a.id AND o.tenant_id = a.tenant_id AND o.pdf_key <> ''), '{}')
         || COALESCE((SELECT array_agg(t.object_key ORDER BY t.id) FROM hiring.app_message_attachments t
@@ -87,7 +90,7 @@ func (s *Store) DueApplications(ctx context.Context, tenantID string, now time.T
 		defer rows.Close()
 		for rows.Next() {
 			var d retention.Due
-			if err = rows.Scan(&d.ID, &d.JobID, &d.FileIDs, &d.Keys); err != nil {
+			if err = rows.Scan(&d.ID, &d.JobID, &d.FileIDs, &d.FileJobIDs, &d.Deleted, &d.Keys); err != nil {
 				return fmt.Errorf("appstore: scan due application: %w", err)
 			}
 			out = append(out, d)
@@ -121,6 +124,9 @@ func (s *Store) DeleteApplication(ctx context.Context, tenantID string, d retent
 			return fmt.Errorf("appstore: delete application files: %w", err)
 		}
 		event := "application_deleted: retention period ended (application " + d.ID + ")"
+		if d.Deleted {
+			event = "application_deleted: deleted by the hiring team 30 days ago (application " + d.ID + ")"
+		}
 		if _, err = tx.Exec(ctx, complianceDeletionSQL, d.JobID, tenantID, event); err != nil {
 			return fmt.Errorf("appstore: log deletion: %w", err)
 		}
@@ -193,6 +199,9 @@ SET attempts = o.attempts + 1, next_attempt_at = $2::timestamptz + make_interval
 WHERE o.id IN (
     SELECT id FROM hiring.email_outbox
     WHERE tenant_id = $1::uuid AND status = 'pending' AND next_attempt_at <= $2
+      -- An email about a deleted candidate waits: they may be restored, or it is erased with them.
+      AND NOT EXISTS (SELECT 1 FROM hiring.applications a
+                      WHERE a.id = email_outbox.application_id AND a.deleted_at IS NOT NULL)
     ORDER BY next_attempt_at, id
     LIMIT $3
     FOR UPDATE SKIP LOCKED)

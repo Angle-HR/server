@@ -18,9 +18,10 @@ type fakeMail struct {
 	queued  []*NewMessage
 	quota   bool
 	changes int
+	written TemplateInput
 }
 
-func (f *fakeMail) Template(_ context.Context, _, id string) (*Template, error) {
+func (f *fakeMail) Template(_ context.Context, _, _, id string) (*Template, error) {
 	if f.tmpl == nil || f.tmpl.ID != id {
 		return nil, ErrNotFound
 	}
@@ -34,11 +35,16 @@ func (f *fakeMail) QueueMessage(_ context.Context, _ string, m *NewMessage) (*Me
 	f.queued = append(f.queued, m)
 	return &Message{ID: "m1", Subject: m.Subject, Body: m.Body, Status: m.Status, ScheduledAt: m.ScheduledAt}, nil
 }
-func (f *fakeMail) CreateTemplate(_ context.Context, _, _, name, subject, body string) (*Template, error) {
-	return &Template{ID: "t", Name: name, Subject: subject, Body: body}, nil
+func (f *fakeMail) CreateTemplate(_ context.Context, _, _ string, in TemplateInput) (*Template, error) {
+	f.written = in
+	return &Template{ID: "t", Name: in.Name, Subject: in.Subject, Body: in.Body}, nil
 }
-func (f *fakeMail) Templates(context.Context, string) ([]Template, error)    { return nil, nil }
-func (f *fakeMail) SetReplyTo(context.Context, string, string, string) error { return nil }
+func (f *fakeMail) UpdateTemplate(_ context.Context, _, _, id string, in TemplateInput) (*Template, error) {
+	f.written = in
+	return &Template{ID: id, Name: in.Name, Subject: in.Subject, Body: in.Body}, nil
+}
+func (f *fakeMail) Templates(context.Context, string, string) ([]Template, error) { return nil, nil }
+func (f *fakeMail) SetReplyTo(context.Context, string, string, string) error      { return nil }
 
 func mailSvc(t *testing.T) (*Service, *fakeStore, *fakeMail) {
 	t.Helper()
@@ -137,17 +143,18 @@ func TestQuotaIsReported(t *testing.T) {
 func TestTemplatesNeedManageAnyAndKnownPlaceholders(t *testing.T) {
 	s, _, _ := mailSvc(t)
 	ctx := context.Background()
-	if _, err := s.CreateTemplate(ctx, decider(), "Rejection", "s", "b"); !isCode(err, apperror.CodeForbidden) {
+	if _, err := s.CreateTemplate(ctx, decider(), TemplateInput{Name: "Rejection", Subject: "s", Body: "b"}); !isCode(err, apperror.CodeForbidden) {
 		t.Errorf("needs job.manage_any: %v", err)
 	}
 	admin := caller(owner, rbac.JobManageAny, rbac.JobViewAll)
-	if _, err := s.CreateTemplate(ctx, admin, "Rejection", "About {{job_title}}", "Dear {{candidate_name}}"); err != nil {
+	if _, err := s.CreateTemplate(ctx, admin, TemplateInput{Name: "Rejection", Subject: "About {{job_title}}",
+		Body: "Dear {{first_name}}, {{ meeting_link | the link we send you }} {{sender_phone}}"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateTemplate(ctx, admin, "Bad", "s", "Dear {{first_name}}"); !isCode(err, apperror.CodeValidationError) {
+	if _, err := s.CreateTemplate(ctx, admin, TemplateInput{Name: "Bad", Subject: "s", Body: "Dear {{ssn|you}}"}); !isCode(err, apperror.CodeValidationError) {
 		t.Errorf("unknown placeholder: %v", err)
 	}
-	if _, err := s.CreateTemplate(ctx, admin, " ", "s", "b"); !isCode(err, apperror.CodeValidationError) {
+	if _, err := s.CreateTemplate(ctx, admin, TemplateInput{Name: " ", Subject: "s", Body: "b"}); !isCode(err, apperror.CodeValidationError) {
 		t.Errorf("blank name: %v", err)
 	}
 }
@@ -192,10 +199,101 @@ func TestDecisionCarriesAMessageInsteadOfTheStandardEmail(t *testing.T) {
 	if _, err := s.SetStatus(context.Background(), decider(), job, app, StatusInput{Status: StatusInReview, Message: &MessageInput{Subject: "s", Body: "b"}}); !isCode(err, apperror.CodeValidationError) {
 		t.Errorf("message with a non-final status: %v", err)
 	}
-	// a decision message is sent now
+	// a decision message can wait, within the same window as any other
 	at := s.now().Add(time.Hour)
 	st.state.Status = StatusInReview
-	if _, err := s.SetStatus(context.Background(), decider(), job, app, StatusInput{Status: StatusHired, Message: &MessageInput{Subject: "s", Body: "b", ScheduleAt: &at}}); !isCode(err, apperror.CodeValidationError) {
-		t.Errorf("scheduled decision message: %v", err)
+	if _, err := s.SetStatus(context.Background(), decider(), job, app, StatusInput{Status: StatusHired, Message: &MessageInput{Subject: "s", Body: "b", ScheduleAt: &at}}); err != nil {
+		t.Fatal(err)
+	}
+	if m := st.changes[len(st.changes)-1].Message; m == nil || m.Status != MsgScheduled || !m.ScheduledAt.Equal(at) {
+		t.Errorf("scheduled decision message: %+v", m)
+	}
+	past := s.now().Add(-time.Hour)
+	if _, err := s.SetStatus(context.Background(), decider(), job, app, StatusInput{Status: StatusHired, Message: &MessageInput{Subject: "s", Body: "b", ScheduleAt: &past}}); !isCode(err, apperror.CodeValidationError) {
+		t.Errorf("a decision message in the past: %v", err)
+	}
+}
+
+func TestSilentDecisionsSendNothing(t *testing.T) {
+	s, st, _ := mailSvc(t)
+	ctx, no := context.Background(), false
+	st.state.Status = StatusInReview
+	if _, err := s.SetStatus(ctx, decider(), job, app, StatusInput{Status: StatusRejected, Notify: &no}); err != nil {
+		t.Fatal(err)
+	}
+	st.state.Status, st.state.Review = StatusFlagged, &ReviewState{Open: true, OpenedBy: owner}
+	if _, err := s.Review(ctx, decider(), job, app, ReviewInput{Decision: DecisionReject, Notify: &no}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range st.changes {
+		if ch.Email != nil || ch.Message != nil {
+			t.Errorf("emailed: %+v", ch)
+		}
+	}
+	if len(st.changes) != 2 {
+		t.Errorf("%d changes", len(st.changes))
+	}
+	msg := &MessageInput{Subject: "s", Body: "b"}
+	if _, err := s.SetStatus(ctx, decider(), job, app, StatusInput{Status: StatusRejected, Notify: &no, Message: msg}); err == nil {
+		t.Error("no email and a message contradict each other")
+	}
+}
+
+func TestFillUsesValuesThenFallbacks(t *testing.T) {
+	s, st, _ := mailSvc(t)
+	st.state.Name = "Ada King Lovelace"
+	send := func(body string) (string, error) {
+		p, err := s.PreviewMessage(context.Background(), decider(), job, app, MessageInput{Subject: "s", Body: body})
+		if err != nil {
+			return "", err
+		}
+		return p.Body, nil
+	}
+	for body, want := range map[string]string{
+		"Hi {{first_name}} {{last_name}} ({{full_name}})":          "Hi Ada King Lovelace (Ada King Lovelace)",
+		"{{ company_name }} / {{company}}":                         "Acme / Acme",
+		"Join at {{meeting_link|the link we send you}}":            "Join at the link we send you",
+		"{{first_name|there}}":                                     "Ada",
+		"{{privacy_notice_link}}":                                  "https://x.test/j/abc/privacy",
+		"Bye\n{{sender_name}}\n{{sender_title}}\n{{company_name}}": "Bye\nthe hiring team\nAcme",
+		"One\n\nTwo {{first_name}}":                                "One\n\nTwo Ada",
+	} {
+		if got, err := send(body); err != nil || got != want {
+			t.Errorf("%q: %q %v", body, got, err)
+		}
+	}
+	if _, err := send("Join at {{meeting_link}}"); !isCode(err, apperror.CodeValidationError) {
+		t.Errorf("a missing value must stop the email: %v", err)
+	}
+	st.state.Name = "{{sender_name}}"
+	if got, err := send("Hi {{candidate_name}}"); err != nil || got != "Hi {{sender_name}}" {
+		t.Errorf("a value must not add a placeholder: %q %v", got, err)
+	}
+}
+
+func TestTemplateStagesAndVisibility(t *testing.T) {
+	s, _, f := mailSvc(t)
+	ctx := context.Background()
+	admin := caller(owner, rbac.JobManageAny, rbac.JobViewAll)
+	in := TemplateInput{Name: "n", Subject: "s", Body: "b"}
+	stages, me := []string{KindInterview, KindInterview, KindOffer}, VisibleToMe
+	in.Stages, in.Visibility = &stages, &me
+	if _, err := s.CreateTemplate(ctx, admin, in); err != nil || len(*f.written.Stages) != 2 {
+		t.Errorf("%v %+v", err, f.written)
+	}
+	bad, nobody := []string{"nowhere"}, "nobody"
+	if _, err := s.CreateTemplate(ctx, admin, TemplateInput{Name: "n", Subject: "s", Body: "b", Stages: &bad}); !isCode(err, apperror.CodeValidationError) {
+		t.Errorf("unknown stage: %v", err)
+	}
+	if _, err := s.CreateTemplate(ctx, admin, TemplateInput{Name: "n", Subject: "s", Body: "b", Visibility: &nobody}); !isCode(err, apperror.CodeValidationError) {
+		t.Errorf("unknown visibility: %v", err)
+	}
+	f.tmpl.CreatedBy = other
+	if _, err := s.UpdateTemplate(ctx, admin, f.tmpl.ID, in); !isCode(err, apperror.CodeValidationError) {
+		t.Errorf("somebody else's template made private: %v", err)
+	}
+	f.tmpl.CreatedBy = owner
+	if _, err := s.UpdateTemplate(ctx, admin, f.tmpl.ID, in); err != nil {
+		t.Errorf("own template made private: %v", err)
 	}
 }

@@ -63,7 +63,7 @@ func insertEvent(ctx context.Context, tx pgx.Tx, tenantID, jobID, appID, actorID
 	return nil
 }
 
-const appOnJobSQL = `SELECT 1 FROM hiring.applications WHERE id = $1::uuid AND job_id = $2::uuid AND tenant_id = $3::uuid`
+const appOnJobSQL = `SELECT 1 FROM hiring.applications WHERE id = $1::uuid AND job_id = $2::uuid AND tenant_id = $3::uuid AND deleted_at IS NULL`
 
 // requireApp returns ErrNotFound unless the application is on the job.
 func requireApp(ctx context.Context, tx pgx.Tx, tenantID, jobID, appID string) error {
@@ -93,7 +93,7 @@ func auditStage(ctx context.Context, tx pgx.Tx, tenantID, jobID, actorID, action
 
 const listStagesSQL = `
 SELECT s.id::text, s.key, s.name, s.kind, s.position,
-       (SELECT count(*)::int FROM hiring.applications a WHERE a.stage_id = s.id)
+       (SELECT count(*)::int FROM hiring.applications a WHERE a.stage_id = s.id AND a.deleted_at IS NULL)
 FROM hiring.app_job_stages s
 WHERE s.tenant_id = $1::uuid AND s.job_id = $2::uuid
 ORDER BY s.position, s.id`
@@ -237,12 +237,22 @@ func (s *Store) DeleteStage(ctx context.Context, tenantID, jobID, stageID, actor
 			return applications.ErrStageLocked
 		}
 		var n int
-		if err = tx.QueryRow(ctx, `SELECT count(*)::int FROM hiring.applications WHERE stage_id = $1::uuid AND tenant_id = $2::uuid`,
-			stageID, tenantID).Scan(&n); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT count(*)::int FROM hiring.applications WHERE stage_id = $1::uuid AND tenant_id = $2::uuid
+			AND deleted_at IS NULL`, stageID, tenantID).Scan(&n); err != nil {
 			return fmt.Errorf("appstore: count stage: %w", err)
 		}
 		if n > 0 {
 			return applications.ErrStageInUse
+		}
+		// Deleted applications the team no longer sees do not keep the stage: they go to Applied, where a restore
+		// finds them.
+		applied, err := stageIDByKind(ctx, tx, tenantID, jobID, applications.KindApplied)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE hiring.applications SET stage_id = $3::uuid WHERE stage_id = $1::uuid AND tenant_id = $2::uuid
+			AND deleted_at IS NOT NULL`, stageID, tenantID, applied); err != nil {
+			return fmt.Errorf("appstore: move deleted applications: %w", err)
 		}
 		if _, err = tx.Exec(ctx, `DELETE FROM hiring.app_job_stages WHERE id = $1::uuid AND tenant_id = $2::uuid`, stageID, tenantID); err != nil {
 			return fmt.Errorf("appstore: delete stage: %w", err)
@@ -308,7 +318,7 @@ const moveStateSQL = `
 SELECT a.status, COALESCE(a.stage_id::text, ''), s.id::text, s.key, s.name, s.kind, s.position
 FROM hiring.applications a
 JOIN hiring.app_job_stages s ON s.id = $4::uuid AND s.tenant_id = a.tenant_id AND s.job_id = a.job_id
-WHERE a.id = $1::uuid AND a.job_id = $2::uuid AND a.tenant_id = $3::uuid`
+WHERE a.id = $1::uuid AND a.job_id = $2::uuid AND a.tenant_id = $3::uuid AND a.deleted_at IS NULL`
 
 // MoveState implements applications.PipelineStore.
 func (s *Store) MoveState(ctx context.Context, tenantID, jobID, appID, stageID string) (*applications.MoveState, error) {
@@ -334,7 +344,7 @@ func (s *Store) MoveState(ctx context.Context, tenantID, jobID, appID, stageID s
 const moveOpenSQL = `
 UPDATE hiring.applications SET stage_id = $4::uuid, status = $5
 WHERE id = $1::uuid AND job_id = $2::uuid AND tenant_id = $3::uuid AND status = $6
-  AND status IN ('received', 'in_review')
+  AND status IN ('received', 'in_review') AND deleted_at IS NULL
 RETURNING 1`
 
 // MoveToOpenStage implements applications.PipelineStore.
@@ -656,6 +666,78 @@ func (s *Store) Follow(ctx context.Context, tenantID, jobID, appID, userID strin
 		}
 		return nil
 	})
+}
+
+func loadAssignees(ctx context.Context, tx pgx.Tx, tenantID, appID string) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT user_id::text FROM hiring.app_assignees WHERE application_id = $1::uuid AND tenant_id = $2::uuid
+ORDER BY created_at, user_id`, appID, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("appstore: assignees: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("appstore: assignees: %w", err)
+	}
+	if out == nil {
+		out = []string{}
+	}
+	return out, nil
+}
+
+// Assignees implements applications.PipelineStore.
+func (s *Store) Assignees(ctx context.Context, tenantID, jobID, appID string) ([]string, error) {
+	var out []string
+	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := requireApp(ctx, tx, tenantID, jobID, appID); err != nil {
+			return err
+		}
+		var err error
+		out, err = loadAssignees(ctx, tx, tenantID, appID)
+		return err
+	})
+	return out, err
+}
+
+// SetAssignees implements applications.PipelineStore.
+func (s *Store) SetAssignees(ctx context.Context, tenantID, jobID, appID, actorID string, userIDs []string) ([]string, error) {
+	var out []string
+	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := requireApp(ctx, tx, tenantID, jobID, appID); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `DELETE FROM hiring.app_assignees WHERE application_id = $1::uuid AND tenant_id = $2::uuid AND NOT (user_id = ANY(COALESCE($3::uuid[], '{}')))
+RETURNING user_id::text`, appID, tenantID, userIDs)
+		if err != nil {
+			return fmt.Errorf("appstore: remove assignees: %w", err)
+		}
+		removed, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return fmt.Errorf("appstore: remove assignees: %w", err)
+		}
+		added := []string{}
+		for _, id := range userIDs { // one by one, so they stay in the order they were given
+			tag, err := tx.Exec(ctx, `INSERT INTO hiring.app_assignees (application_id, user_id, tenant_id, assigned_by)
+VALUES ($1::uuid, $2::uuid, $3::uuid, NULLIF($4, '')::uuid) ON CONFLICT DO NOTHING`, appID, id, tenantID, actorID)
+			if err != nil {
+				return fmt.Errorf("appstore: add assignee: %w", err)
+			}
+			if tag.RowsAffected() == 1 {
+				added = append(added, id)
+			}
+		}
+		if out, err = loadAssignees(ctx, tx, tenantID, appID); err != nil {
+			return err
+		}
+		if len(added)+len(removed) == 0 {
+			return nil
+		}
+		if removed == nil {
+			removed = []string{}
+		}
+		return insertEvent(ctx, tx, tenantID, jobID, appID, actorID, applications.EventAssigneesChanged,
+			map[string]any{"added": added, "removed": removed})
+	})
+	return out, err
 }
 
 // Activity implements applications.PipelineStore.

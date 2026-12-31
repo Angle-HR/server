@@ -2787,6 +2787,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
+                "description": "The team's, and the caller's own private ones.",
                 "produces": [
                     "application/json"
                 ],
@@ -2872,7 +2873,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "Needs job.manage_any. Messages already sent keep their text.",
+                "description": "Needs job.manage_any. Messages already sent keep their text. Somebody else's private template is not found.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5034,6 +5035,77 @@ const docTemplate = `{
                 }
             }
         },
+        "/jobs/{id}/applications/{app_id}/assignees": {
+            "put": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "Replaces the list; an empty one clears it. At most 20 people of the company. It gives nobody access they do not have. Returns the ids, longest there first. Needs to be the job's creator, a hiring manager or recruiter on it, or job.manage_any.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Set who looks after an application",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Application id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "People",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_hiring_apphttp.AssigneesRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_hiring_apphttp.AssigneesEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
         "/jobs/{id}/applications/{app_id}/email-attachments": {
             "get": {
                 "security": [
@@ -6732,7 +6804,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "To an open stage, a received application becomes in_review (unless the stage is Applied). To Hired or Disqualified the application is decided: it ends, its retention clock starts and the candidate is emailed unless the company turned that off. Disqualified needs a reason. A flagged application is moved only after its review; a decided one never moves.",
+                "description": "To an open stage, a received application becomes in_review (unless the stage is Applied). To Hired or Disqualified the application is decided: it ends, its retention clock starts and the candidate is emailed unless the company turned that off. Disqualified needs a reason. A flagged application is moved only after its review. A move out of Disqualified, or out of Hired, reopens the application: its decision, reason and reapply block are undone, it gets back the deletion date it had, and an email about the decision that has not gone out is cancelled unless ` + "`" + `keep_email` + "`" + ` is true. Out of Hired needs job.manage_any or to have hired them in the last 15 minutes; only the latter can go straight to Disqualified. Withdrawn applications never move.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6809,7 +6881,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "received to in_review or withdrawn; in_review to rejected, hired or withdrawn; flagged to withdrawn only. A flagged application is decided through its review. rejected, hired and withdrawn are final and start the retention clock. A rejection or hire emails the candidate unless the company turned that off. Needs to be the job's creator, a hiring manager or recruiter on it, or job.manage_any.",
+                "description": "received to in_review or withdrawn; in_review to rejected, hired or withdrawn; flagged to withdrawn only. A flagged application is decided through its review. rejected, hired and withdrawn start the retention clock and are not changed here; a stage move reopens a rejected or hired application. A rejection or hire emails the candidate unless the company turned that off. Needs to be the job's creator, a hiring manager or recruiter on it, or job.manage_any.",
                 "consumes": [
                     "application/json"
                 ],
@@ -10664,6 +10736,13 @@ const docTemplate = `{
                         "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.Answer"
                     }
                 },
+                "assignee_ids": {
+                    "description": "AssigneeIDs are the people looking after the application, longest there first.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "can_decide": {
                     "description": "CanDecide tells the client whether to offer status changes and review decisions.",
                     "type": "boolean"
@@ -10882,6 +10961,14 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "timezone": {
+                    "type": "string"
+                },
+                "title": {
+                    "description": "Title is the team's name for the event. The candidate's invite does not carry it.",
+                    "type": "string"
+                },
+                "type": {
+                    "description": "Type is phone, interview or internal; empty for one made without it.",
                     "type": "string"
                 },
                 "updated_at": {
@@ -11245,6 +11332,13 @@ const docTemplate = `{
         "github_com_Angle-HR_server_internal_hiring_applications.Summary": {
             "type": "object",
             "properties": {
+                "assignee_ids": {
+                    "description": "AssigneeIDs are the people looking after the application, longest there first.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "country": {
                     "type": "string"
                 },
@@ -11317,16 +11411,30 @@ const docTemplate = `{
                 "body": {
                     "type": "string"
                 },
+                "created_by": {
+                    "type": "string"
+                },
                 "id": {
                     "type": "string"
                 },
                 "name": {
                     "type": "string"
                 },
+                "stages": {
+                    "description": "Stages are the stage kinds the template is meant for, or StageAll. Empty when nobody said.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "subject": {
                     "type": "string"
                 },
                 "updated_at": {
+                    "type": "string"
+                },
+                "visibility": {
+                    "description": "Visibility is VisibleToMe or VisibleToEveryone.",
                     "type": "string"
                 }
             }
@@ -11812,6 +11920,13 @@ const docTemplate = `{
                 },
                 "company_name": {
                     "type": "string"
+                },
+                "features": {
+                    "description": "Features are what this version of the API can do that an earlier one could not. A client released before or\nafter the server uses it to offer only what will be accepted.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "permissions": {
                     "type": "array",
@@ -12982,6 +13097,10 @@ const docTemplate = `{
                 "note": {
                     "type": "string"
                 },
+                "notify": {
+                    "description": "Notify false sends the candidate no email about it, not even the standard one. Leave the message out with it.",
+                    "type": "boolean"
+                },
                 "reason": {
                     "description": "Reason is a disqualification reason code, optional when rejecting.",
                     "type": "string"
@@ -13002,6 +13121,10 @@ const docTemplate = `{
                 "note": {
                     "type": "string"
                 },
+                "notify": {
+                    "description": "Notify false sends the candidate no email about it, not even the standard one. Leave the message out with it.",
+                    "type": "boolean"
+                },
                 "reason": {
                     "description": "Reason is a disqualification reason code, optional with a rejection.",
                     "type": "string"
@@ -13015,6 +13138,28 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "tag_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "internal_hiring_apphttp.AssigneesEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "internal_hiring_apphttp.AssigneesRequest": {
+            "type": "object",
+            "properties": {
+                "user_ids": {
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -13071,6 +13216,10 @@ const docTemplate = `{
                 },
                 "note": {
                     "type": "string"
+                },
+                "notify": {
+                    "description": "Notify false sends the candidate no email about it, not even the standard one. Leave the message out with it.",
+                    "type": "boolean"
                 },
                 "reason": {
                     "type": "string"
@@ -13189,6 +13338,13 @@ const docTemplate = `{
                 },
                 "timezone": {
                     "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "type": {
+                    "description": "Type cannot become internal: cancel the event and make a new one.",
+                    "type": "string"
                 }
             }
         },
@@ -13232,6 +13388,14 @@ const docTemplate = `{
                 "timezone": {
                     "description": "Timezone is the IANA zone the interview is planned in, for example Europe/London.",
                     "type": "string"
+                },
+                "title": {
+                    "description": "Title is the team's name for the event (at most 200 characters). Candidates never see it.",
+                    "type": "string"
+                },
+                "type": {
+                    "description": "Type is phone, interview or internal: a meeting of the team, which the candidate cannot be invited to.",
+                    "type": "string"
                 }
             }
         },
@@ -13268,7 +13432,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "schedule_at": {
-                    "description": "ScheduleAt sends the message then (RFC 3339), between a minute and 90 days from now. Not with a decision.",
+                    "description": "ScheduleAt sends the message then (RFC 3339), between a minute and 90 days from now.",
                     "type": "string"
                 },
                 "subject": {
@@ -13301,6 +13465,10 @@ const docTemplate = `{
         "internal_hiring_apphttp.MoveStageRequest": {
             "type": "object",
             "properties": {
+                "keep_email": {
+                    "description": "KeepEmail, when the move undoes a decision, lets the email about it go out if it is still waiting. Without it\nthat email is cancelled.",
+                    "type": "boolean"
+                },
                 "message": {
                     "description": "Message is emailed to the candidate when the move is to Hired or Disqualified, instead of the standard email.",
                     "allOf": [
@@ -13311,6 +13479,10 @@ const docTemplate = `{
                 },
                 "note": {
                     "type": "string"
+                },
+                "notify": {
+                    "description": "Notify false sends the candidate no email about it, not even the standard one. Leave the message out with it.",
+                    "type": "boolean"
                 },
                 "reason": {
                     "description": "Reason is a disqualification reason code (GET /hiring/disqualification-reasons); needed for Disqualified.",
@@ -13586,13 +13758,24 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "body": {
-                    "description": "Body is plain text. Blank lines start a new paragraph. Placeholders: {{candidate_name}}, {{job_title}},\n{{company}}, {{sender_name}}.",
+                    "description": "Body is plain text. Blank lines start a new paragraph. Placeholders, each also as {{name|fallback}}:\n{{candidate_name}}, {{full_name}}, {{first_name}}, {{last_name}}, {{job_title}}, {{company}}, {{company_name}},\n{{sender_name}}, {{sender_title}}, {{sender_phone}}, {{interview_date}}, {{duration}}, {{meeting_link}},\n{{booking_link}}, {{interviewer_name}}, {{interviewer_title}}, {{privacy_notice_link}}, {{careers_page}}.",
                     "type": "string"
                 },
                 "name": {
                     "type": "string"
                 },
+                "stages": {
+                    "description": "Stages are the stage kinds the template is for: applied, shortlisted, interview, offer, hired, disqualified,\ncustom, or all. Left out, they stay as they are.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "subject": {
+                    "type": "string"
+                },
+                "visibility": {
+                    "description": "Visibility is me or everyone (the default). Only the person who made a template can set it to me.",
                     "type": "string"
                 }
             }

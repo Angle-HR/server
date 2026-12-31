@@ -77,23 +77,58 @@ func TestMessagesIntegration(t *testing.T) {
 	now := time.Now().UTC()
 
 	// templates: unique names ignoring case, per company
-	tpl, err := st.CreateTemplate(ctx, co1, o1, "Rejection", "About {{job_title}}", "Dear {{candidate_name}}")
+	tpl, err := st.CreateTemplate(ctx, co1, o1, applications.TemplateInput{Name: "Rejection", Subject: "About {{job_title}}", Body: "Dear {{candidate_name}}"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = st.CreateTemplate(ctx, co1, o1, "rejection", "s", "b"); !errors.Is(err, applications.ErrExists) {
+	if _, err = st.CreateTemplate(ctx, co1, o1, applications.TemplateInput{Name: "rejection", Subject: "s", Body: "b"}); !errors.Is(err, applications.ErrExists) {
 		t.Fatalf("duplicate template name: %v", err)
 	}
-	if _, err = st.CreateTemplate(ctx, co2, o2, "rejection", "s", "b"); err != nil {
+	if _, err = st.CreateTemplate(ctx, co2, o2, applications.TemplateInput{Name: "rejection", Subject: "s", Body: "b"}); err != nil {
 		t.Fatalf("another company can use the name: %v", err)
 	}
-	if other, _ := st.Templates(ctx, co2); len(other) != 1 || other[0].ID == tpl.ID {
+	if other, _ := st.Templates(ctx, co2, o2); len(other) != 1 || other[0].ID == tpl.ID {
 		t.Fatalf("company 2 sees %+v", other)
 	}
-	if _, err = st.Template(ctx, co2, tpl.ID); !errors.Is(err, appstore.ErrNotFound) {
+	if _, err = st.Template(ctx, co2, o2, tpl.ID); !errors.Is(err, appstore.ErrNotFound) {
 		t.Fatalf("a template of another company: %v", err)
 	}
-	if _, err = st.UpdateTemplate(ctx, co1, tpl.ID, "Rejection", "S2", "B2"); err != nil {
+	stages, me := []string{"disqualified"}, applications.VisibleToMe
+	if tpl, err = st.UpdateTemplate(ctx, co1, o1, tpl.ID, applications.TemplateInput{Name: "Rejection", Subject: "S2", Body: "B2", Stages: &stages}); err != nil {
+		t.Fatal(err)
+	}
+	if tpl.Visibility != applications.VisibleToEveryone || tpl.CreatedBy != o1 || len(tpl.Stages) != 1 {
+		t.Fatalf("template %+v", tpl)
+	}
+	if tpl, err = st.UpdateTemplate(ctx, co1, o1, tpl.ID, applications.TemplateInput{Name: "Rejection", Subject: "S2", Body: "B2"}); err != nil || len(tpl.Stages) != 1 {
+		t.Fatalf("stages left out must stay: %+v %v", tpl, err)
+	}
+
+	// a private template is its author's only, and its name takes nothing from the team
+	own, err := st.CreateTemplate(ctx, co1, o1, applications.TemplateInput{Name: "REJECTION", Subject: "s", Body: "b", Visibility: &me})
+	if err != nil || own.Stages == nil {
+		t.Fatalf("private: %+v %v", own, err)
+	}
+	if _, err = st.CreateTemplate(ctx, co1, o2, applications.TemplateInput{Name: "rejection", Subject: "s", Body: "b", Visibility: &me}); err != nil {
+		t.Fatalf("a colleague's own with the same name: %v", err)
+	}
+	if list, _ := st.Templates(ctx, co1, o1); len(list) != 2 {
+		t.Fatalf("author sees %+v", list)
+	}
+	if _, err = st.Template(ctx, co1, o2, own.ID); !errors.Is(err, appstore.ErrNotFound) {
+		t.Fatalf("read by a colleague: %v", err)
+	}
+	if _, err = st.UpdateTemplate(ctx, co1, o2, own.ID, applications.TemplateInput{Name: "x", Subject: "s", Body: "b"}); !errors.Is(err, appstore.ErrNotFound) {
+		t.Fatalf("changed by a colleague: %v", err)
+	}
+	if err = st.DeleteTemplate(ctx, co1, o2, own.ID); !errors.Is(err, appstore.ErrNotFound) {
+		t.Fatalf("deleted by a colleague: %v", err)
+	}
+	everyone := applications.VisibleToEveryone
+	if _, err = st.UpdateTemplate(ctx, co1, o1, own.ID, applications.TemplateInput{Name: "Rejection", Subject: "s", Body: "b", Visibility: &everyone}); !errors.Is(err, applications.ErrExists) {
+		t.Fatalf("shared under a name the team has: %v", err)
+	}
+	if err = st.DeleteTemplate(ctx, co1, o1, own.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -163,6 +198,7 @@ func TestMessagesIntegration(t *testing.T) {
 	}
 	must0(admin.QueryRow(ctx, `UPDATE hiring.app_messages SET lease_until = NULL WHERE id = $1::uuid RETURNING 1`, later.ID).Scan(new(int)))
 	must0(st.CancelMessage(ctx, co1, job, ada, later.ID))
+	must0(st.CancelMessage(ctx, co1, job, ada, later.ID)) // again is fine
 	if due, _ = st.LeaseMessages(ctx, co1, now.Add(4*time.Hour), 10, time.Minute); len(due) != 0 {
 		t.Fatalf("a cancelled message is not sent: %+v", due)
 	}

@@ -15,12 +15,12 @@ var _ applications.InterviewStore = (*Store)(nil)
 
 const interviewCols = `i.id::text, i.job_id::text, i.application_id::text, i.starts_at, i.duration_min, i.timezone, i.kind, i.location,
        i.notes, COALESCE((SELECT array_agg(x::text) FROM unnest(i.interviewer_ids) x), '{}')::text[], i.status, COALESCE(i.created_by::text, ''),
-       i.created_at, i.updated_at, i.sequence`
+       i.created_at, i.updated_at, i.sequence, i.title, i.event_type`
 
 func scanInterview(row pgx.Row, extra ...any) (*applications.Interview, error) {
 	var iv applications.Interview
 	dst := append([]any{&iv.ID, &iv.JobID, &iv.ApplicationID, &iv.StartsAt, &iv.DurationMin, &iv.Timezone, &iv.Kind, &iv.Location,
-		&iv.Notes, &iv.InterviewerIDs, &iv.Status, &iv.CreatedBy, &iv.CreatedAt, &iv.UpdatedAt, &iv.Sequence}, extra...)
+		&iv.Notes, &iv.InterviewerIDs, &iv.Status, &iv.CreatedBy, &iv.CreatedAt, &iv.UpdatedAt, &iv.Sequence, &iv.Title, &iv.Type}, extra...)
 	if err := row.Scan(dst...); err != nil {
 		return nil, err
 	}
@@ -89,10 +89,10 @@ func (s *Store) CreateInterview(ctx context.Context, tenantID, actorID string, i
 			return applications.ErrTooManyInterviews
 		}
 		if _, err := tx.Exec(ctx, `
-INSERT INTO hiring.app_interviews (id, tenant_id, job_id, application_id, created_by, starts_at, duration_min, timezone, kind, location, notes, interviewer_ids, status, sequence)
-VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, NULLIF($5, '')::uuid, $6, $7, $8, $9, $10, $11, $12::uuid[], $13, $14)`,
+INSERT INTO hiring.app_interviews (id, tenant_id, job_id, application_id, created_by, starts_at, duration_min, timezone, kind, location, notes, interviewer_ids, status, sequence, title, event_type)
+VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, NULLIF($5, '')::uuid, $6, $7, $8, $9, $10, $11, $12::uuid[], $13, $14, $15, $16)`,
 			iv.ID, tenantID, iv.JobID, iv.ApplicationID, actorID, iv.StartsAt, iv.DurationMin, iv.Timezone, iv.Kind, iv.Location, iv.Notes,
-			iv.InterviewerIDs, iv.Status, iv.Sequence); err != nil {
+			iv.InterviewerIDs, iv.Status, iv.Sequence, iv.Title, iv.Type); err != nil {
 			return fmt.Errorf("appstore: insert interview: %w", err)
 		}
 		iv.CreatedAt, iv.UpdatedAt = time.Now().UTC(), time.Now().UTC()
@@ -125,10 +125,10 @@ func (s *Store) SaveInterview(ctx context.Context, tenantID, actorID string, iv 
 	return s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
 UPDATE hiring.app_interviews SET starts_at = $5, duration_min = $6, timezone = $7, kind = $8, location = $9, notes = $10,
-       interviewer_ids = $11::uuid[], status = $12, sequence = $13, updated_at = now()
+       interviewer_ids = $11::uuid[], status = $12, sequence = $13, title = $14, event_type = $15, updated_at = now()
 WHERE id = $1::uuid AND tenant_id = $2::uuid AND job_id = $3::uuid AND sequence = $4`,
 			iv.ID, tenantID, iv.JobID, prevSeq, iv.StartsAt, iv.DurationMin, iv.Timezone, iv.Kind, iv.Location, iv.Notes,
-			iv.InterviewerIDs, iv.Status, iv.Sequence)
+			iv.InterviewerIDs, iv.Status, iv.Sequence, iv.Title, iv.Type)
 		if err != nil {
 			return fmt.Errorf("appstore: save interview: %w", err)
 		}
@@ -151,7 +151,7 @@ func (s *Store) MyInterviews(ctx context.Context, tenantID, userID string, from,
 		rows, err := tx.Query(ctx, `SELECT `+interviewCols+`, a.candidate_name FROM hiring.app_interviews i
 JOIN hiring.applications a ON a.id = i.application_id
 WHERE i.tenant_id = $1::uuid AND i.status = 'scheduled' AND $2::uuid = ANY (i.interviewer_ids)
-  AND i.starts_at >= $3 AND i.starts_at < $4 AND a.status NOT IN ('rejected', 'hired', 'withdrawn')
+  AND i.starts_at >= $3 AND i.starts_at < $4 AND a.status NOT IN ('rejected', 'hired', 'withdrawn') AND a.deleted_at IS NULL
 ORDER BY i.starts_at, i.id LIMIT $5`, tenantID, userID, from, to, limit)
 		if err != nil {
 			return fmt.Errorf("appstore: my interviews: %w", err)

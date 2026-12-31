@@ -1,6 +1,9 @@
 package offerdoc
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"math"
 	"strings"
 	"sync"
@@ -14,6 +17,7 @@ import (
 	"golang.org/x/image/font/sfnt"
 
 	"github.com/Angle-HR/server/internal/hiring/applications"
+	"github.com/Angle-HR/server/internal/hiring/signature"
 )
 
 // A4 in points.
@@ -232,7 +236,24 @@ func field(p *fpdf.Fpdf, d *applications.ContractData, f applications.ContractFi
 	w, h := f.Width*unit, f.Height*unit
 	value, font := "", fontText
 	candidate := f.Party == "candidate"
+	given := ""
+	if candidate {
+		given = d.Values[f.ID]
+	}
 	switch {
+	case f.Kind == "signature" && given != "":
+		if sig, err := signature.Parse(given); err == nil {
+			sign(p, sig, x, y, w, max(f.Height, 42)*unit) // as high as the web app shows it
+			return
+		}
+		value, font = d.SignedName, fontItalic
+	case f.Kind == "checkbox" && given == "true":
+		tick(p, x+w/2, y+h/2, 14*unit)
+		return
+	case f.Kind == "date" && given != "":
+		value = day(given)
+	case f.Kind == "text" && given != "":
+		value = given
 	case f.Kind == "company":
 		value = d.Company
 	case f.Kind == "full_name" && candidate:
@@ -240,7 +261,7 @@ func field(p *fpdf.Fpdf, d *applications.ContractData, f applications.ContractFi
 	case f.Kind == "signature" && candidate:
 		value, font = d.SignedName, fontItalic
 	case f.Kind == "date_signed" && candidate && d.SignedAt != nil:
-		value = d.SignedAt.UTC().Format("2 January 2006")
+		value = day(d.SignedAt.UTC().Format("2006-01-02"))
 	}
 	size, pad := min(13*unit, h*0.7), 4*unit
 	if value != "" {
@@ -256,9 +277,89 @@ func field(p *fpdf.Fpdf, d *applications.ContractData, f applications.ContractFi
 	p.SetFont(font, "", size)
 	if room := w - 2*pad; p.GetStringWidth(value) > room && room > 0 {
 		p.SetFontSize(max(size*room/p.GetStringWidth(value), size*0.5))
+		if r := []rune(value); p.GetStringWidth(value) > room { // cut here; the signature page has all of it
+			for len(r) > 1 && p.GetStringWidth(string(r)+"…") > room {
+				r = r[:len(r)-1]
+			}
+			value = string(r) + "…"
+		}
 	}
 	p.SetXY(x+pad, y)
 	p.CellFormat(max(w-2*pad, 1), h, value, "", 0, "LM", false, 0, "")
+}
+
+// day is a date as the web app shows it on a contract.
+func day(iso string) string {
+	t, err := time.Parse("2006-01-02", iso)
+	if err != nil {
+		return iso
+	}
+	return t.Format("02 / 01 / 2006")
+}
+
+func tick(p *fpdf.Fpdf, cx, cy, side float64) {
+	p.SetDrawColor(28, 28, 28)
+	p.SetLineWidth(side * 0.07)
+	p.Rect(cx-side/2, cy-side/2, side, side, "D")
+	p.SetLineWidth(side * 0.12)
+	p.MoveTo(cx-side*0.27, cy)
+	p.LineTo(cx-side*0.07, cy+side*0.22)
+	p.LineTo(cx+side*0.29, cy-side*0.22)
+	p.DrawPath("D")
+}
+
+// sign draws a signature as large as fits the box, on its left and in the middle.
+func sign(p *fpdf.Fpdf, s *signature.Signature, x, y, w, h float64) {
+	sw, sh := s.Width, s.Height
+	name, opts := "", fpdf.ImageOptions{}
+	if s.Picture != nil {
+		opts.ImageType = strings.TrimPrefix(s.Type, "image/")
+		name = fmt.Sprintf("signature-%x", sha256.Sum256(s.Picture))
+		info := p.RegisterImageOptionsReader(name, opts, bytes.NewReader(s.Picture))
+		if info == nil || p.Err() {
+			return
+		}
+		sw, sh = info.Width(), info.Height()
+	}
+	if sw <= 0 || sh <= 0 {
+		return
+	}
+	scale := min(w/sw, h/sh)
+	y += (h - sh*scale) / 2
+	p.SetDrawColor(28, 28, 28)
+	p.SetTextColor(28, 28, 28)
+	switch {
+	case s.Picture != nil:
+		p.ImageOptions(name, x, y, sw*scale, sh*scale, false, opts, 0, "")
+	case s.Text != "":
+		text := printable(s.Text)
+		p.SetFont(fontStrong, "", 21*scale)
+		if room, wide := (sw-8)*scale, p.GetStringWidth(text); room > 0 && wide > room {
+			p.SetFontSize(21 * scale * room / wide)
+		}
+		p.Text(x+4*scale, y+23*scale, text)
+	default:
+		px := func(v float64) float64 { return x + (v-s.X)*scale }
+		py := func(v float64) float64 { return y + (v-s.Y)*scale }
+		p.SetLineWidth(signature.StrokeWidth * scale)
+		p.SetLineCapStyle("round")
+		p.SetLineJoinStyle("round")
+		for _, st := range s.Steps {
+			switch st.Do {
+			case 'M':
+				p.MoveTo(px(st.At[0]), py(st.At[1]))
+			case 'L':
+				p.LineTo(px(st.At[0]), py(st.At[1]))
+			case 'Q':
+				p.CurveTo(px(st.At[0]), py(st.At[1]), px(st.At[2]), py(st.At[3]))
+			case 'h':
+				p.LineTo(p.GetX()+0.01, p.GetY())
+			}
+		}
+		p.DrawPath("D")
+		p.SetLineCapStyle("butt")
+		p.SetLineJoinStyle("miter")
+	}
 }
 
 func stamp(t *time.Time) string {

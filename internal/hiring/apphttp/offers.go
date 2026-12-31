@@ -1,6 +1,7 @@
 package apphttp
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -154,11 +155,16 @@ type SignRequest struct {
 	FullName string `json:"full_name"`
 	// Consent must be true: the candidate agrees to sign electronically (consent_text of the offer).
 	Consent bool `json:"consent"`
+	// Values are what they put in the contract's fields, by field id: words, a date (YYYY-MM-DD), true, or a signature
+	// as the data URL of an SVG, PNG or JPEG image. Every field of theirs has to be filled in.
+	Values map[string]string `json:"values,omitempty"`
 }
 
 // DeclineRequest turns an offer down.
 type DeclineRequest struct {
 	Reason string `json:"reason,omitempty"`
+	// Message is what they want to say beside it.
+	Message string `json:"message,omitempty"`
 }
 
 // listOffers godoc
@@ -543,7 +549,7 @@ func requestMeta(r *http.Request) applications.Meta {
 // publicOffer godoc
 //
 //	@Summary		Read an offer
-//	@Description	The offer behind the link in the candidate's email. No sign-in: the token in the link is the credential. Opening it is recorded as a view. `can_respond` says whether it can still be signed or declined.
+//	@Description	The offer behind the link in the candidate's email. No sign-in: the token in the link is the credential. Opening it is recorded as a view. `can_respond` says whether it can still be signed or declined. `document` is the contract with its fields.
 //	@Tags			offers
 //	@Produce		json
 //	@Param			token	path		string	true	"Token from the link"
@@ -562,7 +568,7 @@ func (h *Handler) publicOffer(w http.ResponseWriter, r *http.Request) {
 // signOffer godoc
 //
 //	@Summary		Sign an offer
-//	@Description	The candidate types their full name and agrees to sign electronically. The time is the server's. The offer's terms are fixed; the signature, the hash of the letter, the consent, the IP address and the browser go into the audit trail, a signed PDF is made, and the candidate is hired. The link works once.
+//	@Description	The candidate types their full name and agrees to sign electronically. The time is the server's. The offer's terms are fixed; the signature, the hash of the letter, the consent, the IP address and the browser go into the audit trail, a signed PDF is made, and the candidate is hired. `values` are what they put in the contract's fields. Signing works once; the link still shows the offer and gives the signed PDF for a day.
 //	@Tags			offers
 //	@Accept			json
 //	@Produce		json
@@ -578,18 +584,31 @@ func (h *Handler) signOffer(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req SignRequest
-	if !decodeBody(w, r, &req) {
+	// Nobody without an open offer gets to send a large body.
+	if err := svc.CanAnswer(r.Context(), tenant, hash); err != nil {
+		response.Error(w, r, applicationsError(err))
 		return
 	}
-	out, err := svc.SignOffer(r.Context(), tenant, hash, req.FullName, req.Consent, requestMeta(r))
+	var req SignRequest
+	allowUpload(w)
+	raw, ok := readUpTo(w, r, MaxSignBytes)
+	if !ok {
+		return
+	}
+	if err := decodeStrict(raw, &req); err != nil {
+		response.Error(w, r, apperror.InvalidBody(err))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), signTime)
+	defer cancel()
+	out, err := svc.SignOffer(ctx, tenant, hash, applications.SignInput{FullName: req.FullName, Consent: req.Consent, Values: req.Values}, requestMeta(r))
 	finish(w, r, http.StatusOK, out, err)
 }
 
 // declineOffer godoc
 //
 //	@Summary		Decline an offer
-//	@Description	The candidate says no, with an optional reason the company can read. The link works once.
+//	@Description	The candidate says no, with an optional reason and message the company can read. The link works once.
 //	@Tags			offers
 //	@Accept			json
 //	@Produce		json
@@ -609,7 +628,7 @@ func (h *Handler) declineOffer(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !decodeBody(w, r, &req) {
 		return
 	}
-	if err := svc.DeclineOffer(r.Context(), tenant, hash, req.Reason, requestMeta(r)); err != nil {
+	if err := svc.DeclineOffer(r.Context(), tenant, hash, req.Reason, req.Message, requestMeta(r)); err != nil {
 		response.Error(w, r, applicationsError(err))
 		return
 	}
@@ -618,8 +637,8 @@ func (h *Handler) declineOffer(w http.ResponseWriter, r *http.Request) {
 
 // publicOfferDocument godoc
 //
-//	@Summary		The signed offer
-//	@Description	A short-lived link to the signed PDF, for the candidate who signed. The link of the email stops working once signed, so this is for the page shown right after signing.
+//	@Summary		The offer as a PDF
+//	@Description	A short-lived link to the contract to read before signing, and to the signed PDF for a day after.
 //	@Tags			offers
 //	@Produce		json
 //	@Param			token	path		string	true	"Token from the link"

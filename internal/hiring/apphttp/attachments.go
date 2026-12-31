@@ -95,14 +95,23 @@ func (h *Handler) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 const (
 	uploadReadTime  = 60 * time.Second
 	uploadWriteTime = 35 * time.Second
+	// signTime is for the work on a signature, once it is here.
+	signTime = 25 * time.Second
+	// MaxSignBytes is for a signature that is a picture, as text in JSON. The gateway lets no more through.
+	MaxSignBytes = 10 << 20
 )
+
+// allowUpload gives a request that time.
+func allowUpload(w http.ResponseWriter) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(uploadReadTime)) // not every writer can (tests): the server's own limits stay
+	_ = rc.SetWriteDeadline(time.Now().Add(uploadReadTime + uploadWriteTime))
+}
 
 // readUpload reads the file part of a multipart form, and answers the request when it cannot. The file is held in memory
 // only: nothing that is not scanned is written to disk.
 func readUpload(w http.ResponseWriter, r *http.Request, max int64) (name string, data []byte, ok bool) {
-	rc := http.NewResponseController(w)
-	_ = rc.SetReadDeadline(time.Now().Add(uploadReadTime)) // not every writer can (tests): the server's own limits stay
-	_ = rc.SetWriteDeadline(time.Now().Add(uploadReadTime + uploadWriteTime))
+	allowUpload(w)
 	r.Body = http.MaxBytesReader(w, r.Body, max+(64<<10))
 	fail := func(err error) (string, []byte, bool) {
 		var tooBig *http.MaxBytesError

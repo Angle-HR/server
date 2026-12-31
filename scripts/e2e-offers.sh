@@ -91,7 +91,8 @@ pub POST "/public/offers/$TOKEN/sign" '{"full_name":"A","consent":true}'; want 4
 pub POST "/public/offers/$TOKEN/sign" '{"full_name":"Test Candidate","consent":false}'; want 400 "consent needed"
 pub POST "/public/offers/$TOKEN/sign" '{"full_name":"Test Candidate","consent":true}'; want 200 "sign"
 [ "$(jq -r '.data.status' <<<"$LAST_BODY")" = signed ] || fail "status signed"
-pub GET "/public/offers/$TOKEN"; want 404 "the link works once"
+pub GET "/public/offers/$TOKEN"; want 200 "the link still shows it"
+[ "$(jq -r '.data.can_respond' <<<"$LAST_BODY")" = false ] || fail "signing works once"
 
 step "4. the company sees the result"
 api GET "/jobs/$JOB/applications/$A1"; want 200 "application"

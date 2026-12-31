@@ -85,7 +85,11 @@ func (h *Handler) Mount(r chi.Router) {
 const maxBodyBytes = 1 << 20
 
 func readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	return readUpTo(w, r, maxBodyBytes)
+}
+
+func readUpTo(w http.ResponseWriter, r *http.Request, max int64) ([]byte, bool) {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {

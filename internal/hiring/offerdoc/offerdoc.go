@@ -3,14 +3,20 @@
 package offerdoc
 
 import (
+	"bytes"
+	"context"
 	"fmt"
+	"io"
 	"strings"
+
+	"github.com/pdfcpu/pdfcpu/pkg/api"
 
 	"github.com/Angle-HR/server/internal/hiring/applications"
 )
 
-// Write makes the PDF of a signed offer.
-func Write(d *applications.DocumentData) ([]byte, error) {
+// Write makes the PDF of a signed offer. An uploaded contract keeps its own pages, and the signature and the audit trail
+// follow on theirs.
+func Write(ctx context.Context, d *applications.DocumentData) ([]byte, error) {
 	p := newPDF(d.Offer.Title)
 	left, full := px(appPad), pageWidth-2*px(appPad)
 	para := func(font string, size, height float64, text string) {
@@ -18,10 +24,20 @@ func Write(d *applications.DocumentData) ([]byte, error) {
 		p.SetX(left)
 		p.MultiCell(full, height, printable(text), "", "L", false)
 	}
+	var contract []byte
 	if d.Offer.Document != nil {
-		y := words(p, &applications.ContractData{Title: d.Offer.Title, Company: d.Company, CandidateName: d.CandidateName, Body: d.Offer.Body,
-			Fields: d.Offer.Document.Fields, SignedName: d.Offer.SignedName, SignedAt: d.Offer.SignedAt})
-		p.SetY(y)
+		c := &applications.ContractData{Title: d.Offer.Title, Company: d.Company, CandidateName: d.CandidateName, Body: d.Offer.Body, File: d.File,
+			Fields: d.Offer.Document.Fields, Values: d.Offer.CandidateValues, SignedName: d.Offer.SignedName, SignedAt: d.Offer.SignedAt}
+		if d.File != nil {
+			var err error
+			if contract, err = onFile(ctx, c); err != nil {
+				return nil, err
+			}
+			p.AddPage()
+			p.SetY(px(appPad))
+		} else {
+			p.SetY(words(p, c))
+		}
 	} else {
 		p.AddPage()
 		p.SetY(px(appPad))
@@ -57,6 +73,13 @@ func Write(d *applications.DocumentData) ([]byte, error) {
 	p.CellFormat(full, 28, printable(d.Offer.SignedName), "B", 1, "L", false, 0, "")
 	p.Ln(2)
 	para(fontText, 10, 14, "Signed electronically on "+stamp(d.Offer.SignedAt))
+	if d.Offer.Document != nil { // in full: a box on the contract may have been too small
+		for _, f := range d.Offer.Document.Fields {
+			if v := d.Offer.CandidateValues[f.ID]; v != "" && f.Kind == "text" {
+				para(fontText, 10, 14, "Filled in: "+v)
+			}
+		}
+	}
 
 	p.AddPage()
 	p.SetY(px(appPad))
@@ -64,6 +87,7 @@ func Write(d *applications.DocumentData) ([]byte, error) {
 	lines := []string{
 		"Document SHA-256:   " + d.Offer.DocHash,
 		"Consent text hash:  " + d.ConsentHash + " (" + applications.ConsentVersion + ")",
+		"Filled in fields:   " + applications.AnswersHash(d.Offer.CandidateValues),
 		"Signer IP address:  " + d.SignerIP,
 		"Signer user agent:  " + d.SignerAgent,
 		"",
@@ -74,5 +98,18 @@ func Write(d *applications.DocumentData) ([]byte, error) {
 	para(fontMono, 7.5, 12, strings.Join(lines, "\n"))
 	p.Ln(12)
 	para(fontText, 9, 13, "Consent: "+applications.ConsentText)
-	return output(p)
+	out, err := output(p)
+	if err != nil || contract == nil {
+		return out, err
+	}
+	return join(ctx, contract, out)
+}
+
+func join(ctx context.Context, first, second []byte) (out []byte, err error) {
+	defer guarded(&err)
+	var buf bytes.Buffer
+	if err = api.MergeRaw(ctx, []io.ReadSeeker{bytes.NewReader(first), bytes.NewReader(second)}, &buf, false, settings()); err != nil {
+		return nil, fmt.Errorf("offerdoc: add the signature to the contract: %w", err)
+	}
+	return buf.Bytes(), nil
 }

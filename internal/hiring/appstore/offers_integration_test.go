@@ -148,7 +148,7 @@ func TestOffersIntegration(t *testing.T) {
 	}
 
 	// sign: hires, closes the link, starts retention, writes evidence and a confirmation
-	rec := &applications.SignRecord{TokenHash: hash, Name: "Ada Lovelace", Now: now.Add(time.Minute), Meta: applications.Meta{IP: "203.0.113.9", UserAgent: "UA"},
+	rec := &applications.SignRecord{TermsHash: offer.DocHash, TokenHash: hash, Name: "Ada Lovelace", Now: now.Add(time.Minute), Meta: applications.Meta{IP: "203.0.113.9", UserAgent: "UA"},
 		ConsentHash: applications.ConsentHash(), RetentionMonths: 6,
 		Confirmation: &applications.NewMessage{JobID: job, AppID: ada, Subject: "Signed", Body: "thanks", Status: applications.MsgQueued, ScheduledAt: now}}
 	signed, err := st.SignOffer(ctx, co1, rec)
@@ -161,11 +161,14 @@ func TestOffersIntegration(t *testing.T) {
 	if appStatus != "hired" || !decided {
 		t.Fatalf("application after signing = %s decided=%v", appStatus, decided)
 	}
-	if _, err = st.SignOffer(ctx, co1, rec); !errors.Is(err, appstore.ErrNotFound) {
+	if _, err = st.SignOffer(ctx, co1, rec); !errors.Is(err, applications.ErrOfferClosed) {
 		t.Fatalf("signing twice = %v", err)
 	}
-	if _, err = st.ViewOffer(ctx, co1, hash, applications.Meta{}, now); !errors.Is(err, appstore.ErrNotFound) {
-		t.Fatalf("link after signing = %v", err)
+	if pub, err = st.ViewOffer(ctx, co1, hash, applications.Meta{}, now.Add(time.Hour)); err != nil || pub.CanRespond || pub.Status != applications.OfferSigned {
+		t.Fatalf("link an hour after signing = %+v, %v", pub, err)
+	}
+	if _, err = st.ViewOffer(ctx, co1, hash, applications.Meta{}, now.Add(25*time.Hour)); !errors.Is(err, appstore.ErrNotFound) {
+		t.Fatalf("link a day after signing = %v", err)
 	}
 	var evs []string
 	rows, _ := admin.Query(ctx, `SELECT type FROM hiring.app_offer_events WHERE offer_id = $1::uuid ORDER BY id`, offer.ID)
@@ -229,10 +232,10 @@ func TestOffersIntegration(t *testing.T) {
 	if err = st.SendOffer(ctx, co1, o1, o4, h4, &applications.NewMessage{JobID: job, AppID: bob, Subject: "S", Body: "b {{offer_link}}", Secret: tok4, Status: applications.MsgQueued, ScheduledAt: now}, now); err != nil {
 		t.Fatal(err)
 	}
-	if err = st.DeclineOffer(ctx, co1, h4, "found another role", applications.Meta{IP: "198.51.100.1"}, now); err != nil {
+	if err = st.DeclineOffer(ctx, co1, h4, "Other", "found another role", applications.Meta{IP: "198.51.100.1"}, now); err != nil {
 		t.Fatal(err)
 	}
-	if err = st.DeclineOffer(ctx, co1, h4, "", applications.Meta{}, now); !errors.Is(err, appstore.ErrNotFound) {
+	if err = st.DeclineOffer(ctx, co1, h4, "", "", applications.Meta{}, now); !errors.Is(err, appstore.ErrNotFound) {
 		t.Fatalf("declining twice = %v", err)
 	}
 	// application decided while an offer is out

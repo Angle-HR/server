@@ -3,8 +3,13 @@ package offerdoc
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,7 +66,7 @@ func contractFields() []applications.ContractField {
 }
 
 func TestWrite(t *testing.T) {
-	pdf, err := Write(signedOffer())
+	pdf, err := Write(context.Background(), signedOffer())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +75,7 @@ func TestWrite(t *testing.T) {
 	}
 	d := signedOffer()
 	d.Offer.Body, d.Offer.Document = contractWords, &applications.OfferDocument{Source: applications.SourceTemplate, Body: contractWords, Fields: contractFields()}
-	if pdf, err = Write(d); err != nil {
+	if pdf, err = Write(context.Background(), d); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(check(t, "signed-contract", pdf)); n != 2 {
@@ -166,5 +171,61 @@ func TestUnreadableFiles(t *testing.T) {
 	stop()
 	if _, err := (Contracts{}).Pages(ctx, uploaded(t)); errors.Is(err, applications.ErrUnreadableFile) {
 		t.Errorf("a request that ended is not the file's fault: %v", err)
+	}
+}
+
+const (
+	drawnURL = "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%2256%2030%20260%2090%22%3E%3Cpath%20d%3D%22M60%2080Q90%2010%20110%2060Q130%20110%20150%2070Q170%2030%20190%2075Q210%20110%20240%2060L310%2050M250%20100h0%22%2F%3E%3C%2Fsvg%3E"
+	typedURL = "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20138%2032%22%3E%3Ctext%3EZo%C3%AB%20%C5%81ukasz%3C%2Ftext%3E%3C%2Fsvg%3E"
+)
+
+func pictureURL(t *testing.T) string {
+	t.Helper()
+	m := image.NewNRGBA(image.Rect(0, 0, 300, 120))
+	for x := range 280 {
+		y := 60 + int(40*math.Sin(float64(x)/20))
+		for dy := range 6 {
+			m.Set(x+10, y+dy, color.NRGBA{20, 40, 160, 255})
+		}
+	}
+	var b bytes.Buffer
+	if err := png.Encode(&b, m); err != nil {
+		t.Fatal(err)
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(b.Bytes())
+}
+
+func TestSignedWithFields(t *testing.T) {
+	f := func(id, kind string, part int, x, y, w float64) applications.ContractField {
+		return applications.ContractField{ID: id, Party: "candidate", Kind: kind, Part: part, X: x, Y: y, Width: w, Height: 26}
+	}
+	fields := []applications.ContractField{f("s", "signature", 6, 78, 24, 160), f("typed", "signature", 1, 500, 40, 160), f("pic", "signature", 6, 406, 24, 160),
+		f("d", "date", 7, 78, 24, 124), f("n", "date_signed", 7, 406, 24, 124), f("t", "text", 4, 78, 30, 160), f("c", "checkbox", 3, 600, 60, 26)}
+	d := signedOffer()
+	d.Offer.CandidateValues = map[string]string{"s": drawnURL, "typed": typedURL, "pic": pictureURL(t), "d": "2027-02-01", "c": "true",
+		"t": "12 Long Street, Kraków, with more words than there is room for in this small box"}
+	d.Offer.Body, d.Offer.Document = contractWords, &applications.OfferDocument{Source: applications.SourceTemplate, Body: contractWords, Fields: fields}
+	pdf, err := Write(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(check(t, "signed-filled", pdf)); n != 2 && n != 3 {
+		t.Errorf("filled in contract: %d pages", n)
+	}
+
+	for i := range fields {
+		fields[i].Part, fields[i].Y = i%3, 200+float64(i)*60
+	}
+	d.File, d.Offer.Body = uploaded(t), ""
+	d.Offer.Document = &applications.OfferDocument{Source: applications.SourceUpload, File: &applications.ContractFile{ID: "f"}, Fields: fields}
+	if pdf, err = Write(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(check(t, "signed-upload", pdf)); n != 5 {
+		t.Errorf("3 pages, a signature and an audit trail: %d pages", n)
+	}
+	d.Offer.Document.Fields = nil
+	if pdf, err = Write(context.Background(), d); err != nil || len(check(t, "signed-upload-plain", pdf)) != 5 {
+		t.Errorf("an upload without fields: %v", err)
 	}
 }

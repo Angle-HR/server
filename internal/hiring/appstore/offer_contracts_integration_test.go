@@ -4,8 +4,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"io"
 	"mime/multipart"
 	"net/http/httptest"
@@ -241,7 +244,6 @@ func TestOfferContractRequests(t *testing.T) {
 	if link := call(200, "GET", offers+"/"+id+"/document", ""); link["filename"] != "Offer-letter.pdf" || stored("offers/"+org+"/"+id+"/contract.pdf") != 1 {
 		t.Fatalf("download = %v", link)
 	}
-	call(400, "POST", offers+"/"+id+"/send", `{"expires_in_days":7}`)
 
 	// discardContract, then recreate (its Undo): terms follow the details
 	call(204, "DELETE", offers+"/"+id, "")
@@ -295,14 +297,37 @@ func TestOfferContractRequests(t *testing.T) {
 	if err != nil || !strings.Contains(args.MessageBody, "\n\nhttps://app.test/offers/"+token+"\n\n") || strings.Contains(args.MessageBody, id) {
 		t.Fatalf("email = %q, %v", args.MessageBody, err)
 	}
-	if page := call(200, "GET", "/public/offers/"+token, ""); page["can_respond"] != true || !strings.Contains(page["body"].(string), "1 High Street") {
+	if page := call(200, "GET", "/public/offers/"+token, ""); page["can_respond"] != true || !strings.Contains(page["body"].(string), "1 High Street") ||
+		page["party"] != "candidate" || page["signer_name"] != page["candidate_name"] || len(page["document"].(object)["fields"].([]any)) != 2 {
 		t.Fatalf("candidate's page = %v", page)
 	}
 	if link := call(200, "GET", "/public/offers/"+token+"/document", ""); link["filename"] != "Offer-letter.pdf" {
 		t.Fatalf("the contract to read = %v", link)
 	}
-	if page := call(200, "POST", "/public/offers/"+token+"/sign", `{"full_name":"Ada Lovelace","consent":true}`); page["status"] != "signed" {
+	// signOffer: every field of theirs, and only those
+	sign := "/public/offers/" + token + "/sign"
+	const drawn = "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2090%2040%22%3E%3Cpath%20d%3D%22M4%204Q20%2036%2040%2020L80%2010h0%22%20fill%3D%22none%22%2F%3E%3C%2Fsvg%3E"
+	call(400, "POST", sign, `{"full_name":"Ada Lovelace","consent":true}`)
+	call(400, "POST", sign, `{"full_name":"Ada Lovelace","consent":true,"values":{"f-sign":"data:text/html,x"}}`)
+	call(400, "POST", sign, `{"full_name":"Ada Lovelace","consent":true,"values":{"f-sign":"`+drawn+`","f-company-sign":"`+drawn+`"}}`)
+	call(400, "POST", sign, `{"full_name":"Ada Lovelace","consent":true,"values":{"f-sign":"data:image/png;base64,RUlDQVI="}}`) // EICAR
+	page := call(200, "POST", sign, `{"full_name":"Ada Lovelace","consent":true,"values":{"f-sign":"`+drawn+`"}}`)
+	if page["status"] != "signed" || page["signed_on"].(object)["candidate"] == nil || page["values"].(object)["f-sign"] == nil {
 		t.Fatalf("signed = %v", page)
+	}
+	call(409, "POST", sign, `{"full_name":"Ada Lovelace","consent":true,"values":{"f-sign":"`+drawn+`"}}`)
+	call(409, "POST", "/public/offers/"+token+"/decline", `{"reason":"Other"}`)
+	if page = call(200, "GET", "/public/offers/"+token, ""); page["can_respond"] != false || page["status"] != "signed" {
+		t.Fatalf("the page after signing = %v", page)
+	}
+	if link := call(200, "GET", "/public/offers/"+token+"/document", ""); link["filename"] != "offer-signed.pdf" {
+		t.Fatalf("the candidate's copy = %v", link)
+	}
+	if o := call(200, "GET", offers, "")["list"].([]any)[0].(object); !strings.HasPrefix(o["candidate_values"].(object)["f-sign"].(string), "data:image/svg+xml") {
+		t.Fatalf("what the company sees = %v", o)
+	}
+	if h := one(`SELECT data->>'answers_hash' FROM hiring.app_offer_events WHERE offer_id = $1::uuid AND type = 'signed'`, id); len(h) != 64 {
+		t.Fatalf("evidence of the fields = %q", h)
 	}
 	if link := call(200, "GET", offers+"/"+id+"/document", ""); link["filename"] != "offer-signed.pdf" {
 		t.Fatalf("the signed contract = %v", link)
@@ -317,6 +342,56 @@ func TestOfferContractRequests(t *testing.T) {
 		if !slices.Contains(due[0].Keys, k) {
 			t.Errorf("%s is left behind", k)
 		}
+	}
+
+	// a contract from a file: sent, read and signed with a picture; its pages come back with the signature after them
+	second := one(`INSERT INTO hiring.applications (tenant_id, job_id, form_id, form_version, candidate_name, candidate_email, candidate_country,
+		candidate_market, status, notice_version, notice_acknowledged_at, retention_until, lawful_basis, collection_purpose)
+		VALUES ($1::uuid, $2::uuid, gen_random_uuid(), 1, 'Grace Hopper', 'grace@x.test', 'GB', 'UK', 'in_review', 'v1', now(), now() + interval '1 year', 'consent', 'hiring')
+		RETURNING id::text`, org, job)
+	offers = "/jobs/" + job + "/applications/" + second + "/offers"
+	id = call(201, "POST", offers, `{"title":"Our contract"}`)["id"].(string)
+	up = upload(201, offers+"/"+id+"/file", "Our contract.docx", wordFile(t, "document"))
+	call(200, "PATCH", offers+"/"+id, fromFile(up["id"].(string)))
+	call(200, "POST", offers+"/"+id+"/send", `{"expires_in_days":7}`)
+	token = one(`SELECT secret FROM hiring.app_messages WHERE application_id = $1::uuid AND secret <> '' ORDER BY created_at DESC LIMIT 1`, second)
+	doc := call(200, "GET", "/public/offers/"+token, "")["document"].(object)
+	if doc["source"] != "upload" || doc["file"].(object)["url"] == "" {
+		t.Fatalf("the file to read = %v", doc)
+	}
+	var pic bytes.Buffer
+	if err = png.Encode(&pic, image.NewNRGBA(image.Rect(0, 0, 60, 30))); err != nil {
+		t.Fatal(err)
+	}
+	photo := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pic.Bytes())
+	call(200, "POST", "/public/offers/"+token+"/sign", `{"full_name":"Grace Hopper","consent":true,"values":{"f-sign":"`+photo+`"}}`)
+	r1, err := docs.Open(ctx, one(`SELECT pdf_key FROM hiring.app_offers WHERE id = $1::uuid`, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, _ := io.ReadAll(r1)
+	_ = r1.Close()
+	before, _ := offerdoc.Contracts{}.Pages(ctx, pdf)
+	if after, err := (offerdoc.Contracts{}).Pages(ctx, signed); err != nil || after != before+2 {
+		t.Fatalf("the signed file has %d pages, the contract %d: %v", after, before, err)
+	}
+
+	// declineOffer, with a message
+	third := one(`INSERT INTO hiring.applications (tenant_id, job_id, form_id, form_version, candidate_name, candidate_email, candidate_country,
+		candidate_market, status, notice_version, notice_acknowledged_at, retention_until, lawful_basis, collection_purpose)
+		VALUES ($1::uuid, $2::uuid, gen_random_uuid(), 1, 'Joan Clarke', 'joan@x.test', 'GB', 'UK', 'in_review', 'v1', now(), now() + interval '1 year', 'consent', 'hiring')
+		RETURNING id::text`, org, job)
+	offers = "/jobs/" + job + "/applications/" + third + "/offers"
+	id = call(201, "POST", offers, `{"body":"Welcome","title":"Letter"}`)["id"].(string)
+	call(200, "POST", offers+"/"+id+"/send", `{"expires_in_days":7}`)
+	token = one(`SELECT secret FROM hiring.app_messages WHERE application_id = $1::uuid AND secret <> '' ORDER BY created_at DESC LIMIT 1`, third)
+	if words := call(200, "GET", "/public/offers/"+token, ""); words["document"] != nil {
+		t.Fatalf("an offer of words alone = %v", words)
+	}
+	call(400, "POST", "/public/offers/"+token+"/decline", `{"reason":"Other","message":"`+strings.Repeat("a", 1001)+`"}`)
+	call(204, "POST", "/public/offers/"+token+"/decline", `{"reason":"Accepted another offer","message":"Thank you.\n\nJoan"}`)
+	if o := call(200, "GET", offers, "")["list"].([]any)[0].(object); o["decline_reason"] != "Accepted another offer" || o["decline_message"] != "Thank you.\n\nJoan" {
+		t.Fatalf("declined = %v", o)
 	}
 }
 

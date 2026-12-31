@@ -277,11 +277,8 @@ func cleanCollaborators(ctx context.Context, ids, now []string, inCompany InComp
 
 // sendable refuses an offer without words, or with a placeholder nobody filled in.
 func (o *Offer) sendable() error {
-	if o.Document != nil && o.Document.Source == SourceUpload {
-		// The candidate's page cannot show the file yet, and nobody should sign what they cannot read.
-		return invalid("document", "a contract from a file cannot be sent yet; use a template to send one")
-	}
-	if strings.TrimSpace(o.Body) == "" {
+	upload := o.Document != nil && o.Document.Source == SourceUpload
+	if !upload && strings.TrimSpace(o.Body) == "" {
 		return invalid("body", "set up the contract before sending it")
 	}
 	for _, text := range []string{o.Title, o.Body} {

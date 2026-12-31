@@ -11,6 +11,17 @@ type AdminLoginRequest struct {
 	Password string `json:"password" example:"changeme123"`
 }
 
+// AdminForgotPasswordRequest starts an admin password reset.
+type AdminForgotPasswordRequest struct {
+	Email string `json:"email" example:"admin@example.com"`
+}
+
+// AdminResetPasswordRequest completes an admin password reset.
+type AdminResetPasswordRequest struct {
+	Token    string `json:"token"`
+	Password string `json:"password" example:"new-passw0rd"`
+}
+
 // AdminAcceptInviteRequest is the accept-invite body.
 type AdminAcceptInviteRequest struct {
 	Token    string `json:"token"`

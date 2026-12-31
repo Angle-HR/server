@@ -26,19 +26,24 @@ func Class(method, path string) string {
 		return "ADMIN_LOGIN_TOTP"
 	case method == http.MethodPost && p == "/auth/accept-invite":
 		return "ADMIN_ACCEPT_INVITE"
+	case method == http.MethodPost && p == "/auth/forgot-password":
+		return "ADMIN_FORGOT_PASSWORD"
+	case method == http.MethodPost && p == "/auth/reset-password":
+		return "ADMIN_RESET_PASSWORD"
 	case method == http.MethodGet && strings.HasPrefix(p, "/auth/invite/"):
 		return "ADMIN_INVITE_PREVIEW"
 	}
 	return ""
 }
 
-// IsPublic reports whether an admin path is served without a session (login, TOTP step, invite, logout).
+// IsPublic reports whether an admin path is served without a session (login, TOTP step, invite, password reset, logout).
 func IsPublic(method, path string) bool {
 	p := strings.TrimSuffix(strings.TrimPrefix(path, AdminPrefix), "/")
 	switch {
 	case method == http.MethodPost:
 		switch p {
-		case "/auth/login", "/auth/login/totp", "/auth/accept-invite", "/auth/logout", "/auth/refresh":
+		case "/auth/login", "/auth/login/totp", "/auth/accept-invite", "/auth/logout", "/auth/refresh",
+			"/auth/forgot-password", "/auth/reset-password":
 			return true
 		}
 	case method == http.MethodGet:

@@ -36,10 +36,10 @@ func NewRedisValidator(rdb goredis.Cmdable, cfg Config) *RedisValidator {
 func publicPath(p string, admin bool) bool {
 	parts := strings.Split(strings.Trim(p, "/"), "/")
 	if admin {
-		// /admin/auth/{login,refresh,logout,accept-invite} and /admin/auth/invite/{token}
+		// /admin/auth/{login,refresh,logout,accept-invite,forgot-password,reset-password} and /admin/auth/invite/{token}
 		if len(parts) >= 3 && parts[1] == "auth" {
 			switch parts[2] {
-			case "login", "refresh", "logout", "accept-invite", "invite":
+			case "login", "refresh", "logout", "accept-invite", "invite", "forgot-password", "reset-password":
 				return true
 			}
 		}

@@ -71,6 +71,7 @@ func newAdminTOTPEnv(t *testing.T, required bool) adminTOTPEnv {
 	r.Route("/api/v1/admin", func(r chi.Router) {
 		r.Post("/auth/login", h.login)
 		r.Post("/auth/login/totp", h.loginTOTP)
+		r.Post("/auth/reset-password", h.resetPassword)
 		r.Group(func(r chi.Router) {
 			r.Use(mw.RequireAdmin)
 			r.Get("/auth/me", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })

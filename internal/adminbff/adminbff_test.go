@@ -66,6 +66,8 @@ func TestClassAndPublic(t *testing.T) {
 		{"POST", "/api/v1/admin/auth/accept-invite", "ADMIN_ACCEPT_INVITE", true},
 		{"GET", "/api/v1/admin/auth/invite/abc", "ADMIN_INVITE_PREVIEW", true},
 		{"POST", "/api/v1/admin/auth/logout", "", true},
+		{"POST", "/api/v1/admin/auth/forgot-password", "ADMIN_FORGOT_PASSWORD", true},
+		{"POST", "/api/v1/admin/auth/reset-password", "ADMIN_RESET_PASSWORD", true},
 		{"GET", "/api/v1/admin/auth/me", "", false},
 		{"POST", "/api/v1/admin/auth/totp/enroll", "", false},
 		{"POST", "/api/v1/admin/auth/totp/confirm", "", false},

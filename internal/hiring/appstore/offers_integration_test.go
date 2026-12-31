@@ -79,13 +79,13 @@ func TestOffersIntegration(t *testing.T) {
 	exp := now.Add(7 * 24 * time.Hour)
 
 	// templates: unique names, per company
-	if _, err := st.CreateOfferTemplate(ctx, co1, o1, "Standard", "Dear {{candidate_name}}"); err != nil {
+	if _, err := st.CreateOfferTemplate(ctx, co1, o1, applications.OfferTemplateInput{Name: "Standard", Body: "Dear {{candidate_name}}"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateOfferTemplate(ctx, co1, o1, "standard", "x"); !errors.Is(err, applications.ErrExists) {
+	if _, err := st.CreateOfferTemplate(ctx, co1, o1, applications.OfferTemplateInput{Name: "standard", Body: "x"}); !errors.Is(err, applications.ErrExists) {
 		t.Fatalf("duplicate template name = %v", err)
 	}
-	if l, _ := st.OfferTemplates(ctx, co2); len(l) != 0 {
+	if l, _ := st.OfferTemplates(ctx, co2, o2); len(l) != 0 {
 		t.Fatalf("other company sees templates: %v", l)
 	}
 

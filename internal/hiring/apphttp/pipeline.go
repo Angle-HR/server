@@ -522,16 +522,20 @@ func (h *Handler) setAssignees(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
+	out, err := svc.SetAssignees(r.Context(), c, jobID(r), appID(r), req.UserIDs, h.inCompany(r, c))
+	finish(w, r, http.StatusOK, out, err)
+}
+
+// inCompany looks up whether a user is one of the caller's company's people.
+func (h *Handler) inCompany(r *http.Request, c applications.Caller) applications.InCompany {
 	_, reg, _ := h.Identify(r.Context())
-	inCompany := func(ctx context.Context, userID string) (bool, error) {
+	return func(ctx context.Context, userID string) (bool, error) {
 		p, err := h.Callers.ResolveCaller(ctx, userID, reg)
 		if errors.Is(err, ErrNoOrganization) {
 			return false, nil
 		}
 		return err == nil && p.OrgID == c.OrgID, err
 	}
-	out, err := svc.SetAssignees(r.Context(), c, jobID(r), appID(r), req.UserIDs, inCompany)
-	finish(w, r, http.StatusOK, out, err)
 }
 
 // follow godoc

@@ -5,8 +5,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/Angle-HR/server/internal/apidoc"
 	"github.com/Angle-HR/server/internal/hiring/applications"
 )
+
+var _ = apidoc.ErrorEnvelope{}
 
 type (
 	// EditedEnvelope is the application after an edit.

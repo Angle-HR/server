@@ -46,6 +46,7 @@ func (h *Handler) registerOfferJobRoutes(r chi.Router) {
 	r.Get("/applications/{app_id}/offers", h.listOffers)
 	r.Post("/applications/{app_id}/offers", h.createOffer)
 	r.Patch("/applications/{app_id}/offers/{offer_id}", h.updateOffer)
+	r.Delete("/applications/{app_id}/offers/{offer_id}", h.deleteOffer)
 	r.Post("/applications/{app_id}/offers/{offer_id}/send", h.sendOffer)
 	r.Post("/applications/{app_id}/offers/{offer_id}/withdraw", h.withdrawOffer)
 	r.Get("/applications/{app_id}/offers/{offer_id}/audit", h.offerAudit)
@@ -76,11 +77,19 @@ type OfferRequest struct {
 	TemplateID string `json:"template_id,omitempty"`
 	// Title defaults to "Offer of employment: {{job_title}}".
 	Title string `json:"title,omitempty"`
-	// Body is the letter. Placeholders: {{candidate_name}}, {{job_title}}, {{company}}, {{sender_name}}, {{start_date}}, {{compensation}}.
+	// Body is the letter. A draft can be without one. Placeholders: {{candidate_name}} (or {{full_name}}), {{job_title}},
+	// {{company}} (or {{company_name}}), {{sender_name}}, {{start_date}}, {{compensation}}. {{contract_type}} and
+	// {{company_address}} are kept as they are, and have to be filled in before it is sent.
 	Body         string `json:"body,omitempty"`
 	Compensation string `json:"compensation,omitempty"`
 	// StartDate is YYYY-MM-DD.
 	StartDate string `json:"start_date,omitempty"`
+	// Details are the terms as they were entered. compensation and start_date follow them when left out.
+	Details *applications.OfferDetails `json:"details,omitempty"`
+	// Document is the contract. Its body is the letter, whatever body says.
+	Document *applications.OfferDocument `json:"document,omitempty"`
+	// CollaboratorIDs are people of the company who work on the offer (at most 20). It gives them no access.
+	CollaboratorIDs []string `json:"collaborator_ids,omitempty"`
 	// Send sends the offer to the candidate straight away.
 	Send bool `json:"send,omitempty"`
 	// ExpiresInDays is how long the link works: 7 by default, 30 at most.
@@ -93,17 +102,45 @@ type OfferPatchRequest struct {
 	Body         *string `json:"body,omitempty"`
 	Compensation *string `json:"compensation,omitempty"`
 	StartDate    *string `json:"start_date,omitempty"`
+	// Details replace all the terms.
+	Details *applications.OfferDetails `json:"details,omitempty"`
+	// Document replaces the contract, and with it the letter; null takes it off.
+	Document DocumentChange `json:"document,omitempty" swaggertype:"object"`
+	// CollaboratorIDs replace the people working on the offer.
+	CollaboratorIDs *[]string `json:"collaborator_ids,omitempty"`
+}
+
+// DocumentChange tells a contract that is left out from one that is null.
+type DocumentChange struct {
+	Given    bool
+	Document *applications.OfferDocument
+}
+
+// UnmarshalJSON implements json.Unmarshaler. It is only called for a field that is there.
+func (d *DocumentChange) UnmarshalJSON(raw []byte) error {
+	d.Given = true
+	return decodeStrict(raw, &d.Document)
 }
 
 // OfferSendRequest sends an offer.
 type OfferSendRequest struct {
 	ExpiresInDays int `json:"expires_in_days,omitempty"`
+	// Email is the message that carries the link, in place of the standard one. Besides the placeholders of any email it
+	// has {{offer_link}} and {{offer_deadline}}. The offer's address by its id (/offers/{offer_id}) becomes the link too,
+	// and an email with neither gets the link at its end. It cannot be scheduled.
+	Email *MessageRequest `json:"email,omitempty"`
 }
 
 // OfferTemplateRequest saves an offer template.
 type OfferTemplateRequest struct {
 	Name string `json:"name"`
 	Body string `json:"body"`
+	// Visibility is me or everyone (the default). Only the person who made a template can set it to me.
+	Visibility *string `json:"visibility,omitempty"`
+}
+
+func (t OfferTemplateRequest) input() applications.OfferTemplateInput {
+	return applications.OfferTemplateInput{Name: t.Name, Body: t.Body, Visibility: t.Visibility}
 }
 
 // SignRequest is the candidate's signature.
@@ -143,7 +180,7 @@ func (h *Handler) listOffers(w http.ResponseWriter, r *http.Request) {
 // createOffer godoc
 //
 //	@Summary		Make an offer
-//	@Description	Saves a draft, or sends it with `send`. The candidate must be in review. One live offer per application. The letter is filled in from placeholders when it is saved and is fixed once sent. The candidate gets an email with a single-use link that works until the offer expires; signing it hires the candidate.
+//	@Description	Saves a draft, or sends it with `send`. A draft can be saved before it has a letter or a contract. The candidate must be in review. One live offer per application. The letter is filled in from placeholders when it is saved and is fixed once sent. The candidate gets an email with a single-use link that works until the offer expires; signing it hires the candidate.
 //	@Tags			jobs
 //	@Accept			json
 //	@Produce		json
@@ -167,7 +204,8 @@ func (h *Handler) createOffer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := svc.CreateOffer(r.Context(), c, jobID(r), appID(r), applications.OfferInput{TemplateID: req.TemplateID, Title: req.Title,
-		Body: req.Body, Compensation: req.Compensation, StartDate: req.StartDate, Send: req.Send, ExpiresInDays: req.ExpiresInDays})
+		Body: req.Body, Compensation: req.Compensation, StartDate: req.StartDate, Send: req.Send, ExpiresInDays: req.ExpiresInDays,
+		Details: req.Details, Document: req.Document, CollaboratorIDs: req.CollaboratorIDs}, h.inCompany(r, c))
 	finish(w, r, http.StatusCreated, out, err)
 }
 
@@ -199,8 +237,35 @@ func (h *Handler) updateOffer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := svc.UpdateOffer(r.Context(), c, jobID(r), appID(r), offerID(r), applications.OfferPatch{Title: req.Title, Body: req.Body,
-		Compensation: req.Compensation, StartDate: req.StartDate})
+		Compensation: req.Compensation, StartDate: req.StartDate, Details: req.Details, Document: req.Document.Document,
+		ClearDocument: req.Document.Given && req.Document.Document == nil, CollaboratorIDs: req.CollaboratorIDs}, h.inCompany(r, c))
 	finish(w, r, http.StatusOK, out, err)
+}
+
+// deleteOffer godoc
+//
+//	@Summary		Throw a draft offer away
+//	@Description	Only a draft: an offer that was sent is withdrawn, and kept.
+//	@Tags			jobs
+//	@Security		SessionCookie
+//	@Param			id			path	string	true	"Job id"
+//	@Param			app_id		path	string	true	"Application id"
+//	@Param			offer_id	path	string	true	"Offer id"
+//	@Success		204
+//	@Failure		403	{object}	apidoc.ErrorEnvelope
+//	@Failure		404	{object}	apidoc.ErrorEnvelope
+//	@Failure		409	{object}	apidoc.ErrorEnvelope
+//	@Router			/jobs/{id}/applications/{app_id}/offers/{offer_id} [delete]
+func (h *Handler) deleteOffer(w http.ResponseWriter, r *http.Request) {
+	svc, c, ok := h.appScope(w, r)
+	if !ok {
+		return
+	}
+	if err := svc.DeleteDraft(r.Context(), c, jobID(r), appID(r), offerID(r)); err != nil {
+		response.Error(w, r, applicationsError(err))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // sendOffer godoc
@@ -230,7 +295,7 @@ func (h *Handler) sendOffer(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !decodeBody(w, r, &req) {
 		return
 	}
-	out, err := svc.SendOffer(r.Context(), c, jobID(r), appID(r), offerID(r), req.ExpiresInDays)
+	out, err := svc.SendOffer(r.Context(), c, jobID(r), appID(r), offerID(r), applications.OfferSend{ExpiresInDays: req.ExpiresInDays, Email: req.Email.input()})
 	finish(w, r, http.StatusOK, out, err)
 }
 
@@ -308,7 +373,7 @@ func (h *Handler) offerDocument(w http.ResponseWriter, r *http.Request) {
 // listOfferTemplates godoc
 //
 //	@Summary		Offer templates
-//	@Description	The company's reusable offer letters.
+//	@Description	The team's reusable offer letters, and the caller's own private ones, with who made each and how many offers made from it were sent.
 //	@Tags			hiring
 //	@Produce		json
 //	@Security		SessionCookie
@@ -347,7 +412,7 @@ func (h *Handler) createOfferTemplate(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	out, err := svc.CreateOfferTemplate(r.Context(), c, req.Name, req.Body)
+	out, err := svc.CreateOfferTemplate(r.Context(), c, req.input())
 	finish(w, r, http.StatusCreated, out, err)
 }
 
@@ -376,7 +441,7 @@ func (h *Handler) updateOfferTemplate(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	out, err := svc.UpdateOfferTemplate(r.Context(), c, chi.URLParam(r, "template_id"), req.Name, req.Body)
+	out, err := svc.UpdateOfferTemplate(r.Context(), c, chi.URLParam(r, "template_id"), req.input())
 	finish(w, r, http.StatusOK, out, err)
 }
 

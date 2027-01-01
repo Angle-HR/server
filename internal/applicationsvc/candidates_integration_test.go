@@ -47,7 +47,7 @@ func TestCandidatesIntegration(t *testing.T) {
 	var users, companies []string
 	t.Cleanup(func() {
 		for _, co := range companies {
-			for _, tbl := range []string{"applications", "app_job_stages", "job_applicant_counts", "job_members", "job_postings"} {
+			for _, tbl := range []string{"app_tags", "applications", "app_job_stages", "job_applicant_counts", "job_members", "job_postings"} {
 				_, _ = admin.Exec(ctx, `DELETE FROM hiring.`+tbl+` WHERE tenant_id = $1::uuid`, co)
 			}
 			_, _ = admin.Exec(ctx, `DELETE FROM accounts.organizations WHERE id = $1::uuid`, co)
@@ -270,6 +270,41 @@ func TestCandidatesIntegration(t *testing.T) {
 	}
 	others("a hidden job is not named", p, []string{})
 	// A person's other applications: open ones first, only for jobs the caller can see.
+	// What a team has done with an application: opened it, tagged it, and who follows it.
+	if _, err := admin.Exec(ctx, `UPDATE hiring.applications SET first_opened_at = now(), first_opened_by = $2::uuid WHERE id = ANY($1::uuid[])`,
+		[]string{priyaD, amy}, founder); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, `INSERT INTO hiring.app_follows (application_id, user_id, tenant_id) VALUES ($1, $3, $5), ($2, $4, $5)`,
+		amy, samD, founder, recruiter, co); err != nil {
+		t.Fatal(err)
+	}
+	tag := id(`INSERT INTO hiring.app_tags (tenant_id, name) VALUES ($1::uuid, 'Remote')`, co)
+	if _, err := admin.Exec(ctx, `INSERT INTO hiring.app_application_tags (application_id, tag_id, tenant_id) VALUES ($1, $2, $3)`, priyaD, tag, co); err != nil {
+		t.Fatal(err)
+	}
+	yes, no := true, false
+	check("opened", get(all, Q{Opened: &yes}), priyaD, amy)
+	check("not opened", get(all, Q{Opened: &no}), cleo, priyaR, samD)
+	check("the founder follows", get(all, Q{Followed: true}), amy)
+	check("the recruiter follows", get(some, Q{Followed: true}), samD)
+	check("tagged", get(all, Q{TagIDs: []string{tag}}), priyaD)
+	check("picked ones", get(all, Q{Tab: "all", ApplicationIDs: []string{samD, hanaD}}), samD, hanaD)
+	check("picked, not visible", get(some, Q{Tab: "all", ApplicationIDs: []string{cleo}}))
+	p = get(all, Q{Query: "amy"})
+	if i := p.Items[0]; !i.Opened || !i.Followed {
+		t.Errorf("amy's row: %+v", i)
+	}
+	if p = get(some, Q{Query: "amy"}); p.Items[0].Followed {
+		t.Error("another person's follow shows as the caller's")
+	}
+	// The recruiter decides on the designer job and only interviews for the other.
+	for job, want := range map[string]bool{designer: true, researcher: false} {
+		if p = get(some, Q{Query: "priya", JobIDs: []string{job}}); p.Items[0].CanDecide != want {
+			t.Errorf("can decide: %+v, want %v", p.Items, want)
+		}
+	}
+
 	rest := func(what string, c applications.Caller, job, app string, want ...string) {
 		t.Helper()
 		got := []string{}

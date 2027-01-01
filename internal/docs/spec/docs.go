@@ -2735,6 +2735,38 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "boolean",
+                        "description": "true: only applications someone on the team has opened; false: only those nobody has",
+                        "name": "opened",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "true: only applications the caller follows",
+                        "name": "followed",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Only applications with any of these tag ids",
+                        "name": "tag",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Only these application ids",
+                        "name": "application",
+                        "in": "query"
+                    },
+                    {
                         "enum": [
                             "newest",
                             "oldest",
@@ -10823,12 +10855,20 @@ const docTemplate = `{
                     "description": "ApplicationID and JobID are those of the application shown.",
                     "type": "string"
                 },
+                "can_decide": {
+                    "description": "CanDecide is true when the caller may move, email and disqualify the applications of this job.",
+                    "type": "boolean"
+                },
                 "country": {
                     "description": "Country is the one given in the application shown, as ISO 3166-1 alpha-2.",
                     "type": "string"
                 },
                 "email": {
                     "type": "string"
+                },
+                "followed": {
+                    "description": "Followed is true when the caller follows the application.",
+                    "type": "boolean"
                 },
                 "job_code": {
                     "type": "string"
@@ -10841,6 +10881,10 @@ const docTemplate = `{
                 },
                 "name": {
                     "type": "string"
+                },
+                "opened": {
+                    "description": "Opened is true once anyone on the team has opened the application.",
+                    "type": "boolean"
                 },
                 "other_applications": {
                     "description": "OtherApplications is how many more applications of this person the caller can see.",

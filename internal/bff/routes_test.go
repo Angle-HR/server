@@ -30,7 +30,7 @@ func TestHiringPath(t *testing.T) {
 	no := []string{
 		// applications keep their own upstream
 		"/public/jobs/abc/applications", "/public/jobs/abc/uploads", "/jobs/1/applications", "/jobs/1/applications/2/status",
-		"/jobs/1/applications/2/files/3", "/hiring/applicant-settings",
+		"/jobs/1/applications/2/files/3", "/hiring/applicant-settings", "/hiring/candidates",
 		"/jobs/1/stages", "/jobs/1/stages/order", "/jobs/1/stages/2", "/jobs/1/applications/2/stage", "/jobs/1/applications/2/notes",
 		"/jobs/1/applications/bulk/stage", "/jobs/1/applications/export", "/hiring/tags", "/hiring/tags/3", "/hiring/disqualification-reasons", "/hiring/email-templates", "/hiring/email-templates/3", "/hiring/email-settings", "/hiring/interviews/mine", "/jobs/1/applications/compare", "/jobs/1/applications/2/interviews/3/cancel", "/hiring/offer-templates", "/hiring/offer-templates/3", "/jobs/1/applications/2/offers/3/send", "/public/offers/uk.t.s", "/public/offers/uk.t.s/sign", "/public/offers/uk.t.s/decline", "/public/offers/uk.t.s/document",
 		"/jobs/1/applications/2/emails", "/jobs/1/applications/2/emails/preview",
@@ -89,6 +89,7 @@ func TestRoutedToFourUpstreams(t *testing.T) {
 		"/api/v1/organization/profile/slug-check": "org",
 		"/api/v1/hiring/settings":                 "hiring",
 		"/api/v1/hiring/applicant-settings":       "applications",
+		"/api/v1/hiring/candidates":               "applications",
 		"/api/v1/organization/agreements":         "org",
 		"/api/v1/organization/dpia":               "hiring",
 		"/api/v1/countries":                       "org",

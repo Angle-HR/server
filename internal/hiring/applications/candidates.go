@@ -1,0 +1,301 @@
+package applications
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Angle-HR/server/pkg/apperror"
+	"github.com/Angle-HR/server/pkg/formschema"
+	"github.com/Angle-HR/server/pkg/rbac"
+)
+
+// ErrNoCandidates: the service has no store for the company's candidates.
+var ErrNoCandidates = apperror.New(apperror.CodeServiceUnavailable, "candidates are not available")
+
+// ErrCandidateCursor: the application a page ended with is gone, so the list has no place to continue from.
+var ErrCandidateCursor = errors.New("the cursor's application is gone")
+
+// Tabs of the candidates list. A person is in exactly one of Active, Hired and Disqualified, and always in All.
+const (
+	TabActive       = "active"
+	TabHired        = "hired"
+	TabDisqualified = "disqualified"
+	TabAll          = "all"
+)
+
+// Orders of the candidates list. Dates are those of the application a row shows.
+const (
+	SortNewest = "newest"
+	SortOldest = "oldest"
+	SortName   = "name"
+)
+
+// KindWithdrawn is the stage kind of a withdrawn application, which has no stage of its own.
+const KindWithdrawn = "withdrawn"
+
+// MaxCandidateFilter is how many values one filter of the candidates list may have.
+const MaxCandidateFilter = 100
+
+// CandidateQuery is a request for one page of the company's candidates.
+type CandidateQuery struct {
+	Tab    string
+	Sort   string
+	Query  string
+	JobIDs []string
+	// Stages are stage names, compared without case: every job has its own stages, so ids would not join them up.
+	Stages  []string
+	Sources []string
+	// AppliedFrom keeps applications submitted at or after this time.
+	AppliedFrom time.Time
+	Cursor      string
+	Limit       int
+}
+
+// Candidate is one person: everyone who applied with the same email address, with the application the row shows.
+type Candidate struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	// ApplicationID and JobID are those of the application shown.
+	ApplicationID string    `json:"application_id"`
+	JobID         string    `json:"job_id"`
+	JobCode       string    `json:"job_code"`
+	JobTitle      string    `json:"job_title"`
+	Stage         string    `json:"stage"`
+	StageKind     string    `json:"stage_kind" enums:"applied,shortlisted,interview,offer,hired,disqualified,custom,withdrawn"`
+	SubmittedAt   time.Time `json:"submitted_at"`
+	// OtherApplications is how many more applications of this person the caller can see.
+	OtherApplications int `json:"other_applications"`
+	// OtherJobs are the titles of the jobs of those applications, newest first and each once.
+	OtherJobs []string `json:"other_jobs"`
+	// OtherJobIDs are the ids behind OtherJobs.
+	OtherJobIDs []string `json:"-"`
+}
+
+// CandidateCounts is the number of people in each tab. Search and filters do not change it.
+type CandidateCounts struct {
+	Active       int `json:"active"`
+	Hired        int `json:"hired"`
+	Disqualified int `json:"disqualified"`
+	All          int `json:"all"`
+}
+
+// CandidateJob is a job the list can be filtered by.
+type CandidateJob struct {
+	ID    string `json:"id"`
+	Code  string `json:"code"`
+	Title string `json:"title"`
+}
+
+// CandidateStage is a stage the list can be filtered by.
+type CandidateStage struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+}
+
+// CandidateOptions is what the filters offer: only what the candidates the caller can see have.
+type CandidateOptions struct {
+	Jobs    []CandidateJob   `json:"jobs"`
+	Stages  []CandidateStage `json:"stages"`
+	Sources []string         `json:"sources"`
+}
+
+// CandidatePage is one page of candidates. Counts and Options come with the first page only.
+type CandidatePage struct {
+	Items      []Candidate       `json:"items"`
+	NextCursor string            `json:"next_cursor,omitempty"`
+	Counts     *CandidateCounts  `json:"counts,omitempty"`
+	Options    *CandidateOptions `json:"options,omitempty"`
+	// MatchesInOtherTabs: this tab has no match, but the All tab does.
+	MatchesInOtherTabs bool `json:"matches_in_other_tabs"`
+}
+
+// CandidateStoreQuery is a CandidateQuery the service has checked.
+type CandidateStoreQuery struct {
+	// VisibleJobs is every job the caller may see; nothing outside it is read.
+	VisibleJobs []string
+	Tab, Sort   string
+	Search      string
+	// JobIDs is the job filter, nil when there is none.
+	JobIDs      []string
+	Stages      []string
+	Sources     []string
+	AppliedFrom time.Time
+	// AfterID and AfterTime are the position to continue from; AfterID is empty on the first page, AfterTime is not
+	// set when sorting by name.
+	AfterID   string
+	AfterTime time.Time
+	Limit     int
+}
+
+// CandidateStore reads candidates across jobs.
+type CandidateStore interface {
+	// JobsWithApplications lists the ids of the company's jobs that have an application.
+	JobsWithApplications(ctx context.Context, tenantID string) ([]string, error)
+	// ListCandidates returns one page. Counts, options and MatchesInOtherTabs are set on the first page only; job
+	// codes and titles are left to the caller.
+	ListCandidates(ctx context.Context, tenantID string, q CandidateStoreQuery) (*CandidatePage, error)
+}
+
+// Candidates lists the people who applied to any job the caller can see, one row per person. Applications of other
+// jobs count nowhere: not in rows, tabs, counts, search or the number of other applications.
+func (s *Service) Candidates(ctx context.Context, c Caller, q CandidateQuery) (*CandidatePage, error) {
+	if s.People == nil {
+		return nil, ErrNoCandidates
+	}
+	if !has(c, rbac.JobViewAll) && !has(c, rbac.JobViewAssigned) {
+		return nil, forbidden("you cannot view candidates")
+	}
+	sq, err := candidateStoreQuery(q)
+	if err != nil {
+		return nil, err
+	}
+	first := sq.AfterID == ""
+	jobs := map[string]JobAccess{}
+	ids, err := s.People.JobsWithApplications(ctx, c.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) > 0 {
+		if jobs, err = s.Jobs.JobsAccess(ctx, c.OrgID, ids, c.UserID); err != nil {
+			return nil, err
+		}
+	}
+	sq.VisibleJobs = []string{}
+	for id, a := range jobs {
+		if canSee(c, &a) {
+			sq.VisibleJobs = append(sq.VisibleJobs, id)
+		}
+	}
+	if len(sq.VisibleJobs) == 0 {
+		page := &CandidatePage{Items: []Candidate{}}
+		if first {
+			page.Counts = &CandidateCounts{}
+			page.Options = &CandidateOptions{Jobs: []CandidateJob{}, Stages: []CandidateStage{}, Sources: []string{}}
+		}
+		return page, nil
+	}
+	sort.Strings(sq.VisibleJobs)
+
+	limit := sq.Limit
+	sq.Limit++
+	page, err := s.People.ListCandidates(ctx, c.OrgID, sq)
+	if errors.Is(err, ErrCandidateCursor) {
+		return nil, invalid("cursor", "invalid cursor")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(page.Items) > limit {
+		page.Items = page.Items[:limit]
+		page.NextCursor = candidateCursor(sq.Sort, page.Items[limit-1])
+	}
+	if page.Items == nil {
+		page.Items = []Candidate{}
+	}
+	for i := range page.Items {
+		a := jobs[page.Items[i].JobID]
+		page.Items[i].JobCode, page.Items[i].JobTitle = a.Code, a.Title
+		page.Items[i].OtherJobs = make([]string, 0, len(page.Items[i].OtherJobIDs))
+		for _, id := range page.Items[i].OtherJobIDs {
+			page.Items[i].OtherJobs = append(page.Items[i].OtherJobs, jobs[id].Title)
+		}
+	}
+	if page.Options != nil {
+		page.Options.Jobs = make([]CandidateJob, 0, len(sq.VisibleJobs))
+		for _, id := range sq.VisibleJobs {
+			page.Options.Jobs = append(page.Options.Jobs, CandidateJob{ID: id, Code: jobs[id].Code, Title: jobs[id].Title})
+		}
+		sort.SliceStable(page.Options.Jobs, func(i, j int) bool {
+			return strings.ToLower(page.Options.Jobs[i].Title) < strings.ToLower(page.Options.Jobs[j].Title)
+		})
+	}
+	return page, nil
+}
+
+func candidateStoreQuery(q CandidateQuery) (CandidateStoreQuery, error) {
+	sq := CandidateStoreQuery{Tab: q.Tab, Sort: q.Sort, Search: strings.TrimSpace(q.Query), AppliedFrom: q.AppliedFrom, Limit: q.Limit}
+	if sq.Tab == "" {
+		sq.Tab = TabActive
+	}
+	if !contains([]string{TabActive, TabHired, TabDisqualified, TabAll}, sq.Tab) {
+		return sq, invalid("tab", "tab must be active, hired, disqualified or all")
+	}
+	if sq.Sort == "" {
+		sq.Sort = SortNewest
+	}
+	if !contains([]string{SortNewest, SortOldest, SortName}, sq.Sort) {
+		return sq, invalid("sort", "sort must be newest, oldest or name")
+	}
+	if len([]rune(sq.Search)) > 100 {
+		return sq, invalid("q", "search text is too long")
+	}
+	for _, f := range []struct {
+		path string
+		n    int
+	}{{"job", len(q.JobIDs)}, {"stage", len(q.Stages)}, {"source", len(q.Sources)}} {
+		if f.n > MaxCandidateFilter {
+			return sq, invalid(f.path, "too many values")
+		}
+	}
+	for _, id := range q.JobIDs {
+		if !formschema.IsUUID(id) {
+			return sq, invalid("job", "unknown job")
+		}
+		sq.JobIDs = append(sq.JobIDs, id)
+	}
+	for _, v := range q.Stages {
+		if v = strings.ToLower(strings.TrimSpace(v)); v != "" {
+			sq.Stages = append(sq.Stages, v)
+		}
+	}
+	for _, v := range q.Sources {
+		if v = strings.ToLower(strings.TrimSpace(v)); v != "" {
+			sq.Sources = append(sq.Sources, v)
+		}
+	}
+	if sq.Limit <= 0 {
+		sq.Limit = 25
+	}
+	if sq.Limit > 100 {
+		sq.Limit = 100
+	}
+	if q.Cursor != "" {
+		var err error
+		if sq.AfterID, sq.AfterTime, err = decodeCandidateCursor(sq.Sort, q.Cursor); err != nil {
+			return sq, invalid("cursor", "invalid cursor")
+		}
+	}
+	return sq, nil
+}
+
+// The cursor of the candidates list is "sort|application id|submitted at". The sort is in it so that a cursor is not
+// used with another order. Sorted by name it has no time, and the name itself stays out: request addresses are logged.
+func candidateCursor(order string, last Candidate) string {
+	at := ""
+	if order != SortName {
+		at = last.SubmittedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return base64.RawURLEncoding.EncodeToString([]byte(order + "|" + last.ApplicationID + "|" + at))
+}
+
+func decodeCandidateCursor(order, c string) (id string, at time.Time, err error) {
+	bad := errors.New("invalid cursor")
+	raw, err := base64.RawURLEncoding.DecodeString(c)
+	if err != nil {
+		return "", at, bad
+	}
+	parts := strings.SplitN(string(raw), "|", 3)
+	if len(parts) != 3 || parts[0] != order || !formschema.IsUUID(parts[1]) {
+		return "", at, bad
+	}
+	if order != SortName {
+		if at, err = time.Parse(time.RFC3339Nano, parts[2]); err != nil {
+			return "", at, bad
+		}
+	}
+	return parts[1], at, nil
+}

@@ -313,6 +313,77 @@ func (r *Regional) JobAccess(ctx context.Context, tenantID, jobID, userID string
 	return a, nil
 }
 
+const jobsAccessSQL = `
+SELECT j.job_id::text, j.job_code, j.title, j.status, COALESCE(j.created_by::text, ''), j.retention_months,
+       COALESCE(m.members, '[]'::jsonb)
+FROM hiring.app_jobs j
+LEFT JOIN hiring.app_job_members m ON m.job_id = j.job_id AND m.company_id = j.company_id
+WHERE j.job_id = ANY($1::uuid[]) AND j.company_id = $2::uuid`
+
+// JobsAccess implements appjobs.RegionalJobs. As in JobAccess, jobs without a row or a recorded creator are asked of
+// the Fallback, in one call. Without a Fallback a job without a row is left out, and one without a creator is an
+// error: access must not be guessed.
+func (r *Regional) JobsAccess(ctx context.Context, tenantID string, jobIDs []string, userID string) (map[string]appjobs.JobAccess, error) {
+	out := make(map[string]appjobs.JobAccess, len(jobIDs))
+	rows, err := r.db.Query(ctx, jobsAccessSQL, jobIDs, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("jobmodel: jobs access: %w", err)
+	}
+	defer rows.Close()
+	noCreator := false
+	for rows.Next() {
+		var a appjobs.JobAccess
+		var raw []byte
+		if err = rows.Scan(&a.JobID, &a.Code, &a.Title, &a.Status, &a.CreatedBy, &a.RetentionMonths, &raw); err != nil {
+			return nil, fmt.Errorf("jobmodel: scan jobs access: %w", err)
+		}
+		if a.CreatedBy == "" {
+			noCreator = true
+			continue
+		}
+		var team []Member
+		if err = json.Unmarshal(raw, &team); err != nil {
+			return nil, fmt.Errorf("jobmodel: decode job members: %w", err)
+		}
+		for _, m := range team {
+			if m.UserID == userID {
+				a.MemberRole = m.Role
+				break
+			}
+		}
+		out[a.JobID] = a
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("jobmodel: jobs access: %w", err)
+	}
+	rows.Close()
+	var missing []string
+	for _, id := range jobIDs {
+		if _, ok := out[id]; !ok {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		return out, nil
+	}
+	fb, err := r.fallback()
+	if err != nil {
+		if errors.Is(err, ErrNoFallback) && !noCreator {
+			return out, nil
+		}
+		return nil, err
+	}
+	r.m.Stats.hit("job_access", "batch")
+	more, err := fb.JobsAccess(ctx, tenantID, missing, userID)
+	if err != nil {
+		return nil, err
+	}
+	for id, a := range more {
+		out[id] = a
+	}
+	return out, nil
+}
+
 func (r *Regional) accessFromFallback(ctx context.Context, tenantID, jobID, userID, reason string) (*appjobs.JobAccess, error) {
 	fb, err := r.fallback()
 	if err != nil {

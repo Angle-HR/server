@@ -1,0 +1,68 @@
+package apphttp
+
+import (
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Angle-HR/server/internal/apidoc"
+	"github.com/Angle-HR/server/internal/hiring/applications"
+	"github.com/Angle-HR/server/pkg/apperror"
+	"github.com/Angle-HR/server/pkg/response"
+)
+
+var _ = apidoc.ErrorEnvelope{}
+
+// CandidatePageEnvelope is one page of the company's candidates.
+type CandidatePageEnvelope struct {
+	Data applications.CandidatePage `json:"data"`
+}
+
+// listCandidates godoc
+//
+//	@Summary		List the company's candidates
+//	@Description	Everyone who applied to a job the caller can see, one row per person (one email address). Applications of jobs the caller cannot see are left out of rows, counts, search, other_applications and other_jobs. A person is under active with at least one open application, under hired with none open and one hired, and under disqualified otherwise. All filters must match the same application: the row shows the newest match, and under all an open one before a hired one before any other. Within a filter any value matches. counts and options come with the first page only and do not change with search or filters.
+//	@Tags			hiring
+//	@Produce		json
+//	@Security		SessionCookie
+//	@Param			tab				query		string		false	"active (default), hired, disqualified or all"	Enums(active, hired, disqualified, all)
+//	@Param			q				query		string		false	"Search by name or email"
+//	@Param			job				query		[]string	false	"Only these job ids"		collectionFormat(multi)
+//	@Param			stage			query		[]string	false	"Only these stage names"	collectionFormat(multi)
+//	@Param			source			query		[]string	false	"Only these sources"		collectionFormat(multi)
+//	@Param			applied_from	query		string		false	"Only applications submitted at or after this time (RFC 3339)"
+//	@Param			sort			query		string		false	"newest (default), oldest or name"	Enums(newest, oldest, name)
+//	@Param			cursor			query		string		false	"next_cursor of the previous page, with the same sort"
+//	@Param			limit			query		int			false	"Page size (25 by default, 100 at most)"
+//	@Success		200				{object}	apphttp.CandidatePageEnvelope
+//	@Failure		400				{object}	apidoc.ErrorEnvelope
+//	@Failure		403				{object}	apidoc.ErrorEnvelope
+//	@Router			/hiring/candidates [get]
+func (h *Handler) listCandidates(w http.ResponseWriter, r *http.Request) {
+	svc, c, ok := h.appScope(w, r)
+	if !ok {
+		return
+	}
+	qs := r.URL.Query()
+	q := applications.CandidateQuery{Tab: qs.Get("tab"), Sort: qs.Get("sort"), Query: qs.Get("q"), Cursor: qs.Get("cursor"),
+		JobIDs: qs["job"], Stages: qs["stage"], Sources: qs["source"]}
+	if raw := strings.TrimSpace(qs.Get("applied_from")); raw != "" {
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			response.Error(w, r, apperror.New(apperror.CodeValidationError, "applied_from must be an RFC 3339 time"))
+			return
+		}
+		q.AppliedFrom = t
+	}
+	if raw := qs.Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			response.Error(w, r, apperror.New(apperror.CodeValidationError, "limit must be a positive number"))
+			return
+		}
+		q.Limit = n
+	}
+	page, err := svc.Candidates(r.Context(), c, q)
+	finish(w, r, http.StatusOK, page, err)
+}

@@ -58,6 +58,7 @@ func (h *Handler) RegisterJobRoutes(r chi.Router) {
 func (h *Handler) RegisterSettingsRoutes(r chi.Router) {
 	r.Get("/applicant-settings", h.getApplicantSettings)
 	r.Put("/applicant-settings", h.putApplicantSettings)
+	r.Get("/candidates", h.listCandidates)
 	h.registerPipelineCompanyRoutes(r)
 	h.registerEmailCompanyRoutes(r)
 	h.registerInterviewCompanyRoutes(r)

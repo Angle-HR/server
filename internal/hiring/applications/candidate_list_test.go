@@ -71,7 +71,7 @@ func TestCandidatesAskOnlyForJobsTheCallerCanSee(t *testing.T) {
 	ctx := context.Background()
 	s, st, j := peopleSvc()
 	st.page = CandidatePage{Items: []Candidate{{JobID: jobTeam}}, Counts: &CandidateCounts{}, Options: &CandidateOptions{}}
-	page, err := s.Candidates(ctx, caller(owner, rbac.JobViewAssigned), CandidateQuery{JobIDs: []string{jobOther}})
+	page, err := s.ListCandidates(ctx, caller(owner, rbac.JobViewAssigned), CandidateQuery{JobIDs: []string{jobOther}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,13 +87,13 @@ func TestCandidatesAskOnlyForJobsTheCallerCanSee(t *testing.T) {
 	if j.calls != 1 {
 		t.Errorf("access was looked up %d times", j.calls)
 	}
-	if _, err = s.Candidates(ctx, caller(owner, rbac.JobViewAll), CandidateQuery{}); err != nil {
+	if _, err = s.ListCandidates(ctx, caller(owner, rbac.JobViewAll), CandidateQuery{}); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{jobMine, jobTeam, jobOther}; !reflect.DeepEqual(st.got[1].VisibleJobs, want) {
 		t.Errorf("view all, without the deleted job: %v", st.got[1].VisibleJobs)
 	}
-	if _, err = s.Candidates(ctx, caller(owner), CandidateQuery{}); !isCode(err, apperror.CodeForbidden) {
+	if _, err = s.ListCandidates(ctx, caller(owner), CandidateQuery{}); !isCode(err, apperror.CodeForbidden) {
 		t.Errorf("no permission: %v", err)
 	}
 	if len(st.got) != 2 {
@@ -104,14 +104,14 @@ func TestCandidatesAskOnlyForJobsTheCallerCanSee(t *testing.T) {
 func TestCandidatesWithNothingToSee(t *testing.T) {
 	s, st, _ := peopleSvc()
 	st.jobs = []string{jobOther}
-	page, err := s.Candidates(context.Background(), caller(owner, rbac.JobViewAssigned), CandidateQuery{})
+	page, err := s.ListCandidates(context.Background(), caller(owner, rbac.JobViewAssigned), CandidateQuery{})
 	if err != nil || len(st.got) != 0 {
 		t.Fatalf("%v, store asked %d times", err, len(st.got))
 	}
 	if page.Items == nil || *page.Counts != (CandidateCounts{}) || page.Options.Jobs == nil || page.MatchesInOtherTabs {
 		t.Errorf("%+v", page)
 	}
-	if _, err = (&Service{}).Candidates(context.Background(), caller(owner, rbac.JobViewAll), CandidateQuery{}); !isCode(err, apperror.CodeServiceUnavailable) {
+	if _, err = (&Service{}).ListCandidates(context.Background(), caller(owner, rbac.JobViewAll), CandidateQuery{}); !isCode(err, apperror.CodeServiceUnavailable) {
 		t.Errorf("no store: %v", err)
 	}
 }
@@ -124,14 +124,14 @@ func TestCandidatesQueryIsChecked(t *testing.T) {
 		"too many": {Stages: make([]string, MaxCandidateFilter+1)}, "cursor": {Cursor: "!!"},
 		"cursor time": {Cursor: base64.RawURLEncoding.EncodeToString([]byte("newest|" + app + "|yesterday"))},
 	} {
-		if _, err := s.Candidates(context.Background(), c, q); !isCode(err, apperror.CodeValidationError) {
+		if _, err := s.ListCandidates(context.Background(), c, q); !isCode(err, apperror.CodeValidationError) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	if len(st.got) != 0 {
 		t.Fatal("a bad query reached the store")
 	}
-	if _, err := s.Candidates(context.Background(), c, CandidateQuery{Query: "  ada ", Stages: []string{" Phone Screen", ""}, Sources: []string{"Direct"}, Limit: 500}); err != nil {
+	if _, err := s.ListCandidates(context.Background(), c, CandidateQuery{Query: "  ada ", Stages: []string{" Phone Screen", ""}, Sources: []string{"Direct"}, Limit: 500}); err != nil {
 		t.Fatal(err)
 	}
 	q := st.got[0]
@@ -149,7 +149,7 @@ func TestCandidatesPaging(t *testing.T) {
 	st.page.Items = []Candidate{{Name: "Ada", ApplicationID: app, SubmittedAt: at}, {Name: "Bob | Co", ApplicationID: second, SubmittedAt: at}, {ApplicationID: job}}
 	for _, order := range []string{SortNewest, SortOldest, SortName} {
 		st.got = nil
-		page, err := s.Candidates(context.Background(), c, CandidateQuery{Sort: order, Limit: 2})
+		page, err := s.ListCandidates(context.Background(), c, CandidateQuery{Sort: order, Limit: 2})
 		if err != nil || len(page.Items) != 2 || page.NextCursor == "" {
 			t.Fatalf("%s: %+v %v", order, page, err)
 		}
@@ -157,23 +157,23 @@ func TestCandidatesPaging(t *testing.T) {
 		if strings.Contains(string(raw), "Bob") {
 			t.Errorf("%s: a name in the cursor: %s", order, raw)
 		}
-		if _, err = s.Candidates(context.Background(), c, CandidateQuery{Sort: order, Limit: 2, Cursor: page.NextCursor}); err != nil {
+		if _, err = s.ListCandidates(context.Background(), c, CandidateQuery{Sort: order, Limit: 2, Cursor: page.NextCursor}); err != nil {
 			t.Fatal(err)
 		}
 		q := st.got[1]
 		if q.AfterID != second || (order != SortName && !q.AfterTime.Equal(at)) {
 			t.Errorf("%s: continues from %s %s", order, q.AfterID, q.AfterTime)
 		}
-		if _, err = s.Candidates(context.Background(), c, CandidateQuery{Sort: map[bool]string{true: SortName, false: SortNewest}[order != SortName], Cursor: page.NextCursor}); order != SortNewest && !isCode(err, apperror.CodeValidationError) {
+		if _, err = s.ListCandidates(context.Background(), c, CandidateQuery{Sort: map[bool]string{true: SortName, false: SortNewest}[order != SortName], Cursor: page.NextCursor}); order != SortNewest && !isCode(err, apperror.CodeValidationError) {
 			t.Errorf("%s: a cursor used with another order: %v", order, err)
 		}
 	}
 	st.err = ErrCandidateCursor
-	if _, err := s.Candidates(context.Background(), c, CandidateQuery{}); !isCode(err, apperror.CodeValidationError) {
+	if _, err := s.ListCandidates(context.Background(), c, CandidateQuery{}); !isCode(err, apperror.CodeValidationError) {
 		t.Errorf("the cursor's application is gone: %v", err)
 	}
 	st.err = errors.New("boom")
-	if _, err := s.Candidates(context.Background(), c, CandidateQuery{}); !errors.Is(err, st.err) {
+	if _, err := s.ListCandidates(context.Background(), c, CandidateQuery{}); !errors.Is(err, st.err) {
 		t.Errorf("a store error: %v", err)
 	}
 }

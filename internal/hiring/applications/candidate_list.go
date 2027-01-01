@@ -131,8 +131,8 @@ type CandidateStoreQuery struct {
 	Limit     int
 }
 
-// CandidateStore reads candidates across jobs.
-type CandidateStore interface {
+// CandidateListStore reads candidates across jobs.
+type CandidateListStore interface {
 	// JobsWithApplications lists the ids of the company's jobs that have an application.
 	JobsWithApplications(ctx context.Context, tenantID string) ([]string, error)
 	// ListCandidates returns one page. Counts, options and MatchesInOtherTabs are set on the first page only; job
@@ -140,9 +140,9 @@ type CandidateStore interface {
 	ListCandidates(ctx context.Context, tenantID string, q CandidateStoreQuery) (*CandidatePage, error)
 }
 
-// Candidates lists the people who applied to any job the caller can see, one row per person. Applications of other
+// ListCandidates lists the people who applied to any job the caller can see, one row per person. Applications of other
 // jobs count nowhere: not in rows, tabs, counts, search or the number of other applications.
-func (s *Service) Candidates(ctx context.Context, c Caller, q CandidateQuery) (*CandidatePage, error) {
+func (s *Service) ListCandidates(ctx context.Context, c Caller, q CandidateQuery) (*CandidatePage, error) {
 	if s.People == nil {
 		return nil, ErrNoCandidates
 	}

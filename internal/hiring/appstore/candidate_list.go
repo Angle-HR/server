@@ -12,9 +12,9 @@ import (
 	"github.com/Angle-HR/server/internal/hiring/applications"
 )
 
-var _ applications.CandidateStore = (*Store)(nil)
+var _ applications.CandidateListStore = (*Store)(nil)
 
-// JobsWithApplications implements applications.CandidateStore.
+// JobsWithApplications implements applications.CandidateListStore.
 func (s *Store) JobsWithApplications(ctx context.Context, tenantID string) ([]string, error) {
 	var out []string
 	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -108,7 +108,7 @@ GROUP BY person, job_id ORDER BY person, max(submitted_at) DESC, job_id`
 const anyCandidateSQL = candidatesCTE + `
 SELECT EXISTS (SELECT 1 FROM visible v WHERE ` + candidatesMatch + `)`
 
-// ListCandidates implements applications.CandidateStore.
+// ListCandidates implements applications.CandidateListStore.
 func (s *Store) ListCandidates(ctx context.Context, tenantID string, q applications.CandidateStoreQuery) (*applications.CandidatePage, error) {
 	order, ok := candidatesOrder[q.Sort]
 	if !ok {

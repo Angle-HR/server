@@ -63,6 +63,6 @@ func (h *Handler) listCandidates(w http.ResponseWriter, r *http.Request) {
 		}
 		q.Limit = n
 	}
-	page, err := svc.Candidates(r.Context(), c, q)
+	page, err := svc.ListCandidates(r.Context(), c, q)
 	finish(w, r, http.StatusOK, page, err)
 }

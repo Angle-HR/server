@@ -118,7 +118,7 @@ func TestCandidatesIntegration(t *testing.T) {
 	some := applications.Caller{UserID: recruiter, OrgID: co, Perms: rbac.NewSet(rbac.JobViewAssigned)}
 	get := func(c applications.Caller, q applications.CandidateQuery) *applications.CandidatePage {
 		t.Helper()
-		p, err := svc.Candidates(ctx, c, q)
+		p, err := svc.ListCandidates(ctx, c, q)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -290,7 +290,7 @@ func TestCandidatesIntegration(t *testing.T) {
 	if _, err := admin.Exec(ctx, `DELETE FROM hiring.applications WHERE id = $1::uuid`, cleo); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Candidates(ctx, all, Q{Tab: "all", Sort: "name", Limit: 2, Cursor: first.NextCursor}); err == nil || errors.Is(err, applications.ErrCandidateCursor) {
+	if _, err := svc.ListCandidates(ctx, all, Q{Tab: "all", Sort: "name", Limit: 2, Cursor: first.NextCursor}); err == nil || errors.Is(err, applications.ErrCandidateCursor) {
 		t.Errorf("a cursor to a deleted application: %v", err)
 	}
 }

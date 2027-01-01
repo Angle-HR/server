@@ -48,9 +48,9 @@ type HTTPDeps struct {
 	Apps apphttp.Deps
 }
 
-// uploadRoute matches the company-side routes that take a file. They are behind RequireAuth, which runs before the body
-// is read.
-var uploadRoute = regexp.MustCompile(`^/api/v1/jobs/[^/]+/applications/[^/]+/(email-attachments|offers/[^/]+/file)/?$`)
+// uploadRoute matches the routes that take a file. Those of the company are behind RequireAuth, and signing (a picture of
+// a signature) checks the link, before the body is read.
+var uploadRoute = regexp.MustCompile(`^/api/v1/jobs/[^/]+/applications/[^/]+/(email-attachments|offers/[^/]+/file)/?$|^/api/v1/public/offers/[^/]+/sign/?$`)
 
 // NewRouter builds the service's HTTP handler: /healthz, /readyz and the apphttp routes under /api/v1, with the
 // middleware stack of the monolith (body limit, request id, real ip, logging, recovery, CORS, origin guard).

@@ -176,8 +176,8 @@ func TestContractIsChecked(t *testing.T) {
 		o.Document.File.Filename != "Contract.docx" || o.Document.File.URL != "" || o.Document.File.SHA256 != "abc" {
 		t.Errorf("only the id of a file is taken: %+v %v", o.Document, err)
 	}
-	if err := o.sendable(); !isCode(err, apperror.CodeValidationError) {
-		t.Errorf("a file cannot be sent yet: %v", err)
+	if err := o.sendable(); err != nil {
+		t.Errorf("a contract from a file has no words of its own, and can be sent: %v", err)
 	}
 	for name, d := range map[string]OfferDetails{"type": {ContractType: "gig"}, "pay": {PayType: "weekly"}, "currency": {Currency: "£"},
 		"date": {StartDate: "1 May"}, "order": {StartDate: "2027-02-01", EndDate: "2027-01-01"}, "long": {JobTitle: strings.Repeat("a", 201)}} {

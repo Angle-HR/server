@@ -85,12 +85,12 @@ func TestSignOfferChecksInput(t *testing.T) {
 		consent bool
 	}{"no consent": {"Ada Lovelace", false}, "empty name": {"  ", true}, "one letter": {"A", true},
 		"control char": {"Ada\x00 L", true}, "too long": {strings.Repeat("a", 101), true}} {
-		_, err := s.SignOffer(context.Background(), "t", "h", c.full, c.consent, Meta{})
+		_, err := s.SignOffer(context.Background(), "t", "h", SignInput{FullName: c.full, Consent: c.consent}, Meta{})
 		if err == nil || err.Error() == "store reached" {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
-	if _, err := (&Service{}).SignOffer(context.Background(), "t", "h", "Ada Lovelace", true, Meta{}); !errors.Is(err, ErrNoOffers) {
+	if _, err := (&Service{}).SignOffer(context.Background(), "t", "h", SignInput{FullName: "Ada Lovelace", Consent: true}, Meta{}); !errors.Is(err, ErrNoOffers) {
 		t.Errorf("no store = %v", err)
 	}
 }

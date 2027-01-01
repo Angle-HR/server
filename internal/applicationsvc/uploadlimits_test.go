@@ -56,6 +56,24 @@ func TestUploadsPassTheLimitsOfOtherRequests(t *testing.T) {
 		t.Errorf("attachment of 6 MB = %d", got)
 	}
 
+	// Signing: somebody without a link is told so, however large the body, and declining stays small.
+	for path, want := range map[string]int{"sign": http.StatusNotFound, "decline": http.StatusNotFound} {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/public/offers/nope/"+path, strings.NewReader(`{"full_name":"`+strings.Repeat("x", 1<<10)+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://localhost:3000")
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != want {
+			t.Errorf("%s without a link = %d", path, res.StatusCode)
+		}
+	}
+	if !uploadRoute.MatchString("/api/v1/public/offers/uk.t.x/sign") || uploadRoute.MatchString("/api/v1/public/offers/uk.t.x/decline") {
+		t.Error("only signing takes a large body")
+	}
+
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs/j/applications/a/offers", strings.NewReader(`{"title":"`+strings.Repeat("x", 2<<20)+`"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", "http://localhost:3000")

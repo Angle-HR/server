@@ -766,6 +766,13 @@
                 "body": {
                     "type": "string"
                 },
+                "candidate_values": {
+                    "additionalProperties": {
+                        "type": "string"
+                    },
+                    "description": "CandidateValues are what the candidate put in the contract's fields, by field id: words, a date, true, or a\nsignature as an image's data URL.",
+                    "type": "object"
+                },
                 "collaborator_ids": {
                     "description": "CollaboratorIDs are the people working on the offer. It gives them no access.",
                     "items": {
@@ -780,6 +787,10 @@
                     "type": "string"
                 },
                 "created_by": {
+                    "type": "string"
+                },
+                "decline_message": {
+                    "description": "DeclineMessage is what the candidate wrote beside the reason.",
                     "type": "string"
                 },
                 "decline_reason": {
@@ -1034,6 +1045,14 @@
                 "consent_text": {
                     "type": "string"
                 },
+                "document": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.OfferDocument"
+                        }
+                    ],
+                    "description": "Document is the contract, or null for an offer of words alone."
+                },
                 "expires_at": {
                     "type": "string"
                 },
@@ -1044,10 +1063,31 @@
                 "job_title": {
                     "type": "string"
                 },
+                "names": {
+                    "additionalProperties": {
+                        "type": "string"
+                    },
+                    "description": "Names are who signs for each side, and SignedOn when they did: by candidate and company.",
+                    "type": "object"
+                },
+                "party": {
+                    "description": "Party is whose link it is: candidate.",
+                    "type": "string"
+                },
                 "signed_at": {
                     "type": "string"
                 },
                 "signed_name": {
+                    "type": "string"
+                },
+                "signed_on": {
+                    "additionalProperties": {
+                        "type": "string"
+                    },
+                    "type": "object"
+                },
+                "signer_name": {
+                    "description": "SignerName is who signs with the link.",
                     "type": "string"
                 },
                 "start_date": {
@@ -1058,6 +1098,13 @@
                 },
                 "title": {
                     "type": "string"
+                },
+                "values": {
+                    "additionalProperties": {
+                        "type": "string"
+                    },
+                    "description": "Values are what was put in the contract's fields, by field id.",
+                    "type": "object"
                 }
             },
             "type": "object"
@@ -3074,6 +3121,10 @@
         },
         "internal_hiring_apphttp.DeclineRequest": {
             "properties": {
+                "message": {
+                    "description": "Message is what they want to say beside it.",
+                    "type": "string"
+                },
                 "reason": {
                     "type": "string"
                 }
@@ -3578,6 +3629,13 @@
                 "full_name": {
                     "description": "FullName is typed by the candidate: it is their signature.",
                     "type": "string"
+                },
+                "values": {
+                    "additionalProperties": {
+                        "type": "string"
+                    },
+                    "description": "Values are what they put in the contract's fields, by field id: words, a date (YYYY-MM-DD), true, or a signature\nas the data URL of an SVG, PNG or JPEG image. Every field of theirs has to be filled in.",
+                    "type": "object"
                 }
             },
             "type": "object"
@@ -17598,7 +17656,7 @@
         },
         "/public/offers/{token}": {
             "get": {
-                "description": "The offer behind the link in the candidate's email. No sign-in: the token in the link is the credential. Opening it is recorded as a view. `can_respond` says whether it can still be signed or declined.",
+                "description": "The offer behind the link in the candidate's email. No sign-in: the token in the link is the credential. Opening it is recorded as a view. `can_respond` says whether it can still be signed or declined. `document` is the contract with its fields.",
                 "parameters": [
                     {
                         "description": "Token from the link",
@@ -17636,7 +17694,7 @@
                 "consumes": [
                     "application/json"
                 ],
-                "description": "The candidate says no, with an optional reason the company can read. The link works once.",
+                "description": "The candidate says no, with an optional reason and message the company can read. The link works once.",
                 "parameters": [
                     {
                         "description": "Token from the link",
@@ -17688,7 +17746,7 @@
         },
         "/public/offers/{token}/document": {
             "get": {
-                "description": "A short-lived link to the signed PDF, for the candidate who signed. The link of the email stops working once signed, so this is for the page shown right after signing.",
+                "description": "A short-lived link to the contract to read before signing, and to the signed PDF for a day after.",
                 "parameters": [
                     {
                         "description": "Token from the link",
@@ -17715,7 +17773,7 @@
                         }
                     }
                 },
-                "summary": "The signed offer",
+                "summary": "The offer as a PDF",
                 "tags": [
                     "offers"
                 ]
@@ -17726,7 +17784,7 @@
                 "consumes": [
                     "application/json"
                 ],
-                "description": "The candidate types their full name and agrees to sign electronically. The time is the server's. The offer's terms are fixed; the signature, the hash of the letter, the consent, the IP address and the browser go into the audit trail, a signed PDF is made, and the candidate is hired. The link works once.",
+                "description": "The candidate types their full name and agrees to sign electronically. The time is the server's. The offer's terms are fixed; the signature, the hash of the letter, the consent, the IP address and the browser go into the audit trail, a signed PDF is made, and the candidate is hired. `values` are what they put in the contract's fields. Signing works once; the link still shows the offer and gives the signed PDF for a day.",
                 "parameters": [
                     {
                         "description": "Token from the link",

@@ -115,7 +115,7 @@ const offerCols = `o.id::text, o.job_id::text, o.application_id::text, o.title, 
        CASE WHEN o.status IN ('sent', 'viewed') AND o.expires_at < $NOW THEN 'expired' ELSE o.status END,
        o.expires_at, o.sent_at, o.viewed_at, o.signed_at, o.declined_at, o.decline_reason, o.signed_name, o.pdf_key <> '',
        COALESCE(o.created_by::text, ''), o.created_at, o.updated_at, o.sequence, o.doc_hash, o.pdf_key, COALESCE(o.template_id::text, ''),
-       o.details, o.document, o.collaborator_ids::text[], o.sent_to`
+       o.details, o.document, o.collaborator_ids::text[], o.sent_to, o.candidate_values, o.decline_message`
 
 func offerSelect(nowParam string) string {
 	return replaceNow(offerCols, nowParam)
@@ -139,7 +139,7 @@ func scanOffer(row pgx.Row) (*applications.Offer, error) {
 	var o applications.Offer
 	if err := row.Scan(&o.ID, &o.JobID, &o.ApplicationID, &o.Title, &o.Body, &o.Compensation, &o.StartDate, &o.Status, &o.ExpiresAt,
 		&o.SentAt, &o.ViewedAt, &o.SignedAt, &o.DeclinedAt, &o.DeclineReason, &o.SignedName, &o.HasDocument, &o.CreatedBy, &o.CreatedAt,
-		&o.UpdatedAt, &o.Sequence, &o.DocHash, &o.PDFKey, &o.TemplateID, &o.Details, &o.Document, &o.CollaboratorIDs, &o.SentTo); err != nil {
+		&o.UpdatedAt, &o.Sequence, &o.DocHash, &o.PDFKey, &o.TemplateID, &o.Details, &o.Document, &o.CollaboratorIDs, &o.SentTo, &o.CandidateValues, &o.DeclineMessage); err != nil {
 		return nil, err
 	}
 	return &o, nil
@@ -507,7 +507,7 @@ WHERE tenant_id = $1::uuid AND token_hash = $2 AND $2 <> ''`, tenantID, tokenHas
 
 const viewOfferSQL = `
 SELECT o.id::text, o.application_id::text, o.status, o.title, o.body, o.compensation, COALESCE(to_char(o.start_date, 'YYYY-MM-DD'), ''),
-       o.expires_at, o.signed_at, o.signed_name, o.pdf_key <> '', a.candidate_name
+       o.expires_at, o.signed_at, o.signed_name, o.pdf_key <> '', a.candidate_name, o.document, o.candidate_values
 FROM hiring.app_offers o JOIN hiring.applications a ON a.id = o.application_id
 WHERE o.tenant_id = $1::uuid AND o.token_hash = $2 AND $2 <> '' FOR UPDATE OF o`
 
@@ -517,14 +517,17 @@ func (s *Store) ViewOffer(ctx context.Context, tenantID, tokenHash string, m app
 	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		var offerID, appID string
 		err := tx.QueryRow(ctx, viewOfferSQL, tenantID, tokenHash).Scan(&offerID, &appID, &p.Status, &p.Title, &p.Body, &p.Compensation, &p.StartDate,
-			&p.ExpiresAt, &p.SignedAt, &p.SignedName, &p.HasDocument, &p.CandidateName)
+			&p.ExpiresAt, &p.SignedAt, &p.SignedName, &p.HasDocument, &p.CandidateName, &p.Document, &p.Values)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return fmt.Errorf("appstore: view offer: %w", err)
 		}
-		p.ConsentText = applications.ConsentText
+		p.ConsentText, p.OfferID = applications.ConsentText, offerID
+		if p.Status == applications.OfferSigned && (p.SignedAt == nil || now.After(p.SignedAt.Add(applications.SignedLinkTTL))) {
+			return ErrNotFound
+		}
 		if (p.Status == applications.OfferSent || p.Status == applications.OfferViewed) && p.ExpiresAt != nil && p.ExpiresAt.Before(now) {
 			if _, err = tx.Exec(ctx, `UPDATE hiring.app_offers SET status = 'expired', updated_at = $2 WHERE id = $1::uuid`, offerID, now); err != nil {
 				return fmt.Errorf("appstore: expire offer: %w", err)
@@ -593,7 +596,7 @@ func (s *Store) SignOffer(ctx context.Context, tenantID string, r *applications.
 		if err != nil {
 			return err
 		}
-		if terms != docHash {
+		if terms != docHash || r.TermsHash != docHash {
 			return applications.ErrOfferUnavailable
 		}
 		// The application must still be in review: it may have been decided or withdrawn since the offer went out.
@@ -606,13 +609,18 @@ func (s *Store) SignOffer(ctx context.Context, tenantID string, r *applications.
 			}
 			return applications.ErrOfferUnavailable
 		}
-		// One use: the link stops working once the offer is signed.
-		if _, err = tx.Exec(ctx, `UPDATE hiring.app_offers SET status = 'signed', signed_at = $2, signed_name = $3, token_hash = '', updated_at = $2 WHERE id = $1::uuid`,
-			out.ID, r.Now, r.Name); err != nil {
+		var answers any // NULL for an offer without fields
+		if len(r.Values) > 0 {
+			answers = r.Values
+		}
+		// One use: nothing can be signed twice. The link still shows it for SignedLinkTTL, for the candidate's copy.
+		if _, err = tx.Exec(ctx, `UPDATE hiring.app_offers SET status = 'signed', signed_at = $2, signed_name = $3, candidate_values = $4::jsonb, updated_at = $2 WHERE id = $1::uuid`,
+			out.ID, r.Now, r.Name, answers); err != nil {
 			return fmt.Errorf("appstore: sign offer: %w", err)
 		}
 		if err = insertOfferEvent(ctx, tx, tenantID, out.ID, out.ApplicationID, "", applications.OfferEvSigned, r.Meta, map[string]any{
 			"name": r.Name, "doc_hash": docHash, "consent_version": applications.ConsentVersion, "consent_hash": r.ConsentHash,
+			"answers_hash": applications.AnswersHash(r.Values),
 		}); err != nil {
 			return err
 		}
@@ -642,7 +650,7 @@ func (s *Store) SignOffer(ctx context.Context, tenantID string, r *applications.
 }
 
 // DeclineOffer implements applications.OfferStore.
-func (s *Store) DeclineOffer(ctx context.Context, tenantID, tokenHash, reason string, m applications.Meta, now time.Time) error {
+func (s *Store) DeclineOffer(ctx context.Context, tenantID, tokenHash, reason, message string, m applications.Meta, now time.Time) error {
 	return s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		var offerID, appID, status string
 		var expires *time.Time
@@ -657,12 +665,12 @@ WHERE tenant_id = $1::uuid AND token_hash = $2 AND $2 <> '' FOR UPDATE`, tenantI
 		if (status != applications.OfferSent && status != applications.OfferViewed) || (expires != nil && expires.Before(now)) {
 			return applications.ErrOfferClosed
 		}
-		if _, err = tx.Exec(ctx, `UPDATE hiring.app_offers SET status = 'declined', declined_at = $2, decline_reason = $3, token_hash = '', updated_at = $2 WHERE id = $1::uuid`,
-			offerID, now, reason); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE hiring.app_offers SET status = 'declined', declined_at = $2, decline_reason = $3, decline_message = $4, token_hash = '', updated_at = $2 WHERE id = $1::uuid`,
+			offerID, now, reason, message); err != nil {
 			return fmt.Errorf("appstore: decline offer: %w", err)
 		}
 		// The reason is the candidate's words: it is kept on the offer, not on the timeline.
-		return insertOfferEvent(ctx, tx, tenantID, offerID, appID, "", applications.OfferEvDeclined, m, map[string]any{"has_reason": reason != ""})
+		return insertOfferEvent(ctx, tx, tenantID, offerID, appID, "", applications.OfferEvDeclined, m, map[string]any{"has_reason": reason != "" || message != ""})
 	})
 }
 

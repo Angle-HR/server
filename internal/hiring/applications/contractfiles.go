@@ -31,8 +31,10 @@ const (
 	contractURLTTL = time.Hour
 	// contractFileTime is for all the work on one file, once it is here: under the gateway's 30 seconds.
 	contractFileTime = 27 * time.Second
-	letterName       = "Offer-letter.pdf"
-	pdfType          = "application/pdf"
+	// maxStoredContract is more than any PDF that is kept: one made from a Word file can be larger than it.
+	maxStoredContract = 32 << 20
+	letterName        = "Offer-letter.pdf"
+	pdfType           = "application/pdf"
 )
 
 // contractSlots bounds how many files are worked on at once: each one takes memory.
@@ -58,6 +60,8 @@ type ContractData struct {
 	Body                          string
 	File                          []byte
 	Fields                        []ContractField
+	// Values are what the candidate put in their fields, by field id.
+	Values map[string]string
 	// SignedName and SignedAt are the candidate's, once they signed.
 	SignedName string
 	SignedAt   *time.Time
@@ -245,20 +249,35 @@ func (s *Service) forgetFiles(ctx context.Context, os OfferStore, tenantID strin
 	_ = os.ForgetOfferFiles(ctx, tenantID, gone)
 }
 
+// contractFile reads the uploaded contract of an offer; nil when it has none. It must be the file that was uploaded, as
+// its hash is part of what a candidate signs.
+func (s *Service) contractFile(ctx context.Context, tenantID string, o *Offer) ([]byte, error) {
+	if o.Document == nil || o.Document.File == nil {
+		return nil, nil
+	}
+	r, err := s.Docs.Open(ctx, fileKey(tenantID, o.ID, o.Document.File.ID))
+	if err != nil {
+		return nil, fmt.Errorf("applications: open the contract: %w", err)
+	}
+	defer func() { _ = r.Close() }()
+	b, err := io.ReadAll(io.LimitReader(r, maxStoredContract+1))
+	if err != nil {
+		return nil, fmt.Errorf("applications: read the contract: %w", err)
+	}
+	if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != o.Document.File.SHA256 {
+		return nil, errors.New("applications: the stored contract is not the one that was uploaded")
+	}
+	return b, nil
+}
+
 // contractPDF makes the PDF of an offer that is not signed yet.
 func (s *Service) contractPDF(ctx context.Context, tenantID string, o *Offer, company, candidate string) ([]byte, error) {
 	d := &ContractData{Title: o.Title, Company: company, CandidateName: candidate, Body: o.Body}
 	if o.Document != nil {
 		d.Fields = o.Document.Fields
-		if o.Document.File != nil {
-			r, err := s.Docs.Open(ctx, fileKey(tenantID, o.ID, o.Document.File.ID))
-			if err != nil {
-				return nil, fmt.Errorf("applications: open the contract: %w", err)
-			}
-			defer func() { _ = r.Close() }()
-			if d.File, err = io.ReadAll(r); err != nil {
-				return nil, fmt.Errorf("applications: read the contract: %w", err)
-			}
+		var err error
+		if d.File, err = s.contractFile(ctx, tenantID, o); err != nil {
+			return nil, err
 		}
 	} else { // a letter without a contract says these beside it
 		d.Body = "# " + strings.TrimSpace(o.Title) + "\n\n" + d.Body

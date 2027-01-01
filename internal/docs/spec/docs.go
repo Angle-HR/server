@@ -2663,6 +2663,123 @@ const docTemplate = `{
                 }
             }
         },
+        "/hiring/candidates": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "Everyone who applied to a job the caller can see, one row per person (one email address). Applications of jobs the caller cannot see are left out of rows, counts, search, other_applications and other_jobs. A person is under active with at least one open application, under hired with none open and one hired, and under disqualified otherwise. interview lists the people in active with an open application in an interview stage. All filters must match the same application: the row shows the newest match, and under all an open one before a hired one before any other. Within a filter any value matches. counts and options come with the first page only and do not change with search or filters.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "hiring"
+                ],
+                "summary": "List the company's candidates",
+                "parameters": [
+                    {
+                        "enum": [
+                            "active",
+                            "interview",
+                            "hired",
+                            "disqualified",
+                            "all"
+                        ],
+                        "type": "string",
+                        "description": "active (default), interview, hired, disqualified or all",
+                        "name": "tab",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Search by name or email",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Only these job ids",
+                        "name": "job",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Only these stage names",
+                        "name": "stage",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Only these sources",
+                        "name": "source",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only applications submitted at or after this time (RFC 3339)",
+                        "name": "applied_from",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "newest",
+                            "oldest",
+                            "name"
+                        ],
+                        "type": "string",
+                        "description": "newest (default), oldest or name",
+                        "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "next_cursor of the previous page, with the same sort",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size (25 by default, 100 at most)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_hiring_apphttp.CandidatePageEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
         "/hiring/catalog": {
             "get": {
                 "security": [
@@ -6740,6 +6857,53 @@ const docTemplate = `{
                 }
             }
         },
+        "/jobs/{id}/applications/{app_id}/others": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "The applications the same person (one email address) made to other jobs the caller can see: open ones first, then the newest. Applications of jobs the caller cannot see are left out. Opens nothing and records no review.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "List a candidate's other applications",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Application id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_hiring_apphttp.PersonApplicationsEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
         "/jobs/{id}/applications/{app_id}/review": {
             "post": {
                 "security": [
@@ -10652,6 +10816,156 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Angle-HR_server_internal_hiring_applications.Candidate": {
+            "type": "object",
+            "properties": {
+                "application_id": {
+                    "description": "ApplicationID and JobID are those of the application shown.",
+                    "type": "string"
+                },
+                "country": {
+                    "description": "Country is the one given in the application shown, as ISO 3166-1 alpha-2.",
+                    "type": "string"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "job_code": {
+                    "type": "string"
+                },
+                "job_id": {
+                    "type": "string"
+                },
+                "job_title": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "other_applications": {
+                    "description": "OtherApplications is how many more applications of this person the caller can see.",
+                    "type": "integer"
+                },
+                "other_jobs": {
+                    "description": "OtherJobs are the titles of the jobs of those applications, newest first and each once.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "stage": {
+                    "type": "string"
+                },
+                "stage_kind": {
+                    "type": "string",
+                    "enum": [
+                        "applied",
+                        "shortlisted",
+                        "interview",
+                        "offer",
+                        "hired",
+                        "disqualified",
+                        "custom",
+                        "withdrawn"
+                    ]
+                },
+                "submitted_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Angle-HR_server_internal_hiring_applications.CandidateCounts": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "integer"
+                },
+                "all": {
+                    "type": "integer"
+                },
+                "disqualified": {
+                    "type": "integer"
+                },
+                "hired": {
+                    "type": "integer"
+                },
+                "interview": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_Angle-HR_server_internal_hiring_applications.CandidateJob": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Angle-HR_server_internal_hiring_applications.CandidateOptions": {
+            "type": "object",
+            "properties": {
+                "jobs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.CandidateJob"
+                    }
+                },
+                "sources": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "stages": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.CandidateStage"
+                    }
+                }
+            }
+        },
+        "github_com_Angle-HR_server_internal_hiring_applications.CandidatePage": {
+            "type": "object",
+            "properties": {
+                "counts": {
+                    "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.CandidateCounts"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.Candidate"
+                    }
+                },
+                "matches_in_other_tabs": {
+                    "description": "MatchesInOtherTabs: this tab has no match, but the All tab does.",
+                    "type": "boolean"
+                },
+                "next_cursor": {
+                    "type": "string"
+                },
+                "options": {
+                    "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.CandidateOptions"
+                }
+            }
+        },
+        "github_com_Angle-HR_server_internal_hiring_applications.CandidateStage": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_Angle-HR_server_internal_hiring_applications.CompareItem": {
             "type": "object",
             "properties": {
@@ -11193,6 +11507,42 @@ const docTemplate = `{
                     "additionalProperties": {
                         "type": "integer"
                     }
+                }
+            }
+        },
+        "github_com_Angle-HR_server_internal_hiring_applications.PersonApplication": {
+            "type": "object",
+            "properties": {
+                "application_id": {
+                    "type": "string"
+                },
+                "job_code": {
+                    "type": "string"
+                },
+                "job_id": {
+                    "type": "string"
+                },
+                "job_title": {
+                    "type": "string"
+                },
+                "stage": {
+                    "type": "string"
+                },
+                "stage_kind": {
+                    "type": "string",
+                    "enum": [
+                        "applied",
+                        "shortlisted",
+                        "interview",
+                        "offer",
+                        "hired",
+                        "disqualified",
+                        "custom",
+                        "withdrawn"
+                    ]
+                },
+                "submitted_at": {
+                    "type": "string"
                 }
             }
         },
@@ -13172,6 +13522,14 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_hiring_apphttp.CandidatePageEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.CandidatePage"
+                }
+            }
+        },
         "internal_hiring_apphttp.CompareEnvelope": {
             "type": "object",
             "properties": {
@@ -13553,6 +13911,17 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.Offer"
+                    }
+                }
+            }
+        },
+        "internal_hiring_apphttp.PersonApplicationsEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.PersonApplication"
                     }
                 }
             }

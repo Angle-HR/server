@@ -312,6 +312,8 @@ type Service struct {
 	Mail MessageStore
 	// Schedule keeps interviews.
 	Schedule InterviewStore
+	// People lists candidates across jobs.
+	People CandidateListStore
 	// Contracts keeps offers; Docs stores their signed documents and DocWriter makes them.
 	Contracts OfferStore
 	// Attach keeps files attached to candidate emails; Scanner checks them and Docs stores them.

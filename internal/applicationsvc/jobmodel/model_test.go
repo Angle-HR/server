@@ -23,6 +23,8 @@ type fakeFallback struct {
 	labels map[string]appjobs.JobLabel
 	email  string
 	access *appjobs.JobAccess
+	many   map[string]appjobs.JobAccess // JobsAccess answer
+	asked  []string                     // the job ids JobsAccess was asked for
 }
 
 func (f *fakeFallback) LookupJob(_ context.Context, id string) (appjobs.Ref, error) {
@@ -41,6 +43,11 @@ func (f *fakeFallback) LoadForApply(context.Context, string, string) (*appjobs.A
 func (f *fakeFallback) JobAccess(context.Context, string, string, string) (*appjobs.JobAccess, error) {
 	f.calls = append(f.calls, "JobAccess")
 	return f.access, nil
+}
+func (f *fakeFallback) JobsAccess(_ context.Context, _ string, ids []string, _ string) (map[string]appjobs.JobAccess, error) {
+	f.calls = append(f.calls, "JobsAccess")
+	f.asked = ids
+	return f.many, nil
 }
 func (f *fakeFallback) JobSummary(context.Context, string, string) (*appjobs.JobSummary, error) {
 	f.calls = append(f.calls, "JobSummary")
@@ -381,6 +388,38 @@ func TestModel_ReadThroughOnListings(t *testing.T) {
 	labels, _ := r.JobLabels(ctx, tCompany, []string{tJob, other})
 	if len(labels) != 2 || labels[other].Title != "Old" {
 		t.Fatalf("labels: %v", labels)
+	}
+}
+
+// JobsAccess answers in one go what JobAccess answers per job, and asks the fallback once for what the model lacks.
+func TestModel_JobsAccess(t *testing.T) {
+	pool := newDB(t)
+	ctx := context.Background()
+	const unknown, noCreator = "44444444-4444-4444-8444-444444444444", "44444444-4444-4444-8444-444444444445"
+	mustHandle(t, NewProjector(pools(pool)), ev(t, TypePublished, "ja1", snap(1, "published", "open")))
+	mustExec(t, pool, `UPDATE hiring.app_jobs SET created_by = $1 WHERE job_id = $2`, userA, tJob)
+	mustExec(t, pool, `INSERT INTO hiring.app_job_members (job_id, company_id, members, version)
+		VALUES ($1, $2, jsonb_build_array(jsonb_build_object('user_id', $3::text, 'role', 'viewer')), 1)`, tJob, tCompany, userB)
+
+	fb := &fakeFallback{many: map[string]appjobs.JobAccess{unknown: {JobID: unknown, CreatedBy: userB}}}
+	got, err := regional(t, newModel(pool, fb, false)).JobsAccess(ctx, tCompany, []string{tJob, unknown}, userB)
+	if err != nil || len(got) != 2 || got[tJob].CreatedBy != userA || got[tJob].MemberRole != "viewer" || got[tJob].Title != "Engineer" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if !reflect.DeepEqual(fb.asked, []string{unknown}) || fb.count("JobsAccess") != 1 {
+		t.Errorf("the fallback was asked for %v, %d times", fb.asked, fb.count("JobsAccess"))
+	}
+
+	alone := regional(t, newModel(pool, nil, false))
+	if got, err = alone.JobsAccess(ctx, tCompany, []string{tJob, unknown}, userA); err != nil || len(got) != 1 || got[tJob].MemberRole != "" {
+		t.Errorf("without a fallback: %+v %v", got, err)
+	}
+	if got, err = alone.JobsAccess(ctx, "99999999-9999-4999-8999-999999999999", []string{tJob}, userA); err != nil || len(got) != 0 {
+		t.Errorf("another company's job: %+v %v", got, err)
+	}
+	mustExec(t, pool, `INSERT INTO hiring.app_jobs SELECT (jsonb_populate_record(j, jsonb_build_object('job_id', $1::text, 'public_id', 'PUB2', 'created_by', NULL))).* FROM hiring.app_jobs j WHERE job_id = $2`, noCreator, tJob)
+	if _, err = alone.JobsAccess(ctx, tCompany, []string{noCreator}, userA); !errors.Is(err, ErrNoFallback) {
+		t.Errorf("a job without a recorded creator must not be guessed: %v", err)
 	}
 }
 

@@ -50,6 +50,8 @@ type RegionalJobs interface {
 	LoadForApply(ctx context.Context, tenantID, publicID string) (*ApplyTarget, error)
 	// JobAccess is the job as an access check needs it, with the caller's role in the job's team.
 	JobAccess(ctx context.Context, tenantID, jobID, userID string) (*JobAccess, error)
+	// JobsAccess is JobAccess for many jobs at once, by job id. Jobs it does not find are left out.
+	JobsAccess(ctx context.Context, tenantID string, jobIDs []string, userID string) (map[string]JobAccess, error)
 	// JobSummary is what a status email and the retention clock need about a job and its company.
 	JobSummary(ctx context.Context, tenantID, jobID string) (*JobSummary, error)
 	// FrozenQuestions returns the questions of one frozen form version.

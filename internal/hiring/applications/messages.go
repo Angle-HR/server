@@ -111,6 +111,8 @@ type NewMessage struct {
 	ScheduledAt time.Time
 	// AttachmentIDs are uploaded files to send with the message.
 	AttachmentIDs []string
+	// Files are files the service made for this message, already stored.
+	Files []Attachment
 	// Enforce applies the daily limits. Messages that come with a decision skip them.
 	Enforce bool
 }

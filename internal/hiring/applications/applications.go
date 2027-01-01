@@ -343,6 +343,9 @@ type Service struct {
 	Scanner   uploads.Scanner
 	Docs      OfferDocs
 	DocWriter DocWriter
+	// ContractPDF makes the PDF of a contract; Word turns uploaded Word files into PDFs. Without Word only PDFs are taken.
+	ContractPDF ContractPDF
+	Word        WordConverter
 	// Names resolves actor names in the timeline. Optional.
 	Names UserNames
 	// Jobs is what the application side knows about jobs: access to a job and what a status email says about it.

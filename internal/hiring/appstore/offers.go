@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Angle-HR/server/internal/hiring/applications"
+	"github.com/Angle-HR/server/pkg/formschema"
 )
 
 var _ applications.OfferStore = (*Store)(nil)
@@ -114,7 +115,7 @@ const offerCols = `o.id::text, o.job_id::text, o.application_id::text, o.title, 
        CASE WHEN o.status IN ('sent', 'viewed') AND o.expires_at < $NOW THEN 'expired' ELSE o.status END,
        o.expires_at, o.sent_at, o.viewed_at, o.signed_at, o.declined_at, o.decline_reason, o.signed_name, o.pdf_key <> '',
        COALESCE(o.created_by::text, ''), o.created_at, o.updated_at, o.sequence, o.doc_hash, o.pdf_key, COALESCE(o.template_id::text, ''),
-       o.details, o.document, o.collaborator_ids::text[], o.sent_to`
+       o.details, o.document, o.collaborator_ids::text[], o.sent_to, o.candidate_values, o.decline_message`
 
 func offerSelect(nowParam string) string {
 	return replaceNow(offerCols, nowParam)
@@ -138,7 +139,7 @@ func scanOffer(row pgx.Row) (*applications.Offer, error) {
 	var o applications.Offer
 	if err := row.Scan(&o.ID, &o.JobID, &o.ApplicationID, &o.Title, &o.Body, &o.Compensation, &o.StartDate, &o.Status, &o.ExpiresAt,
 		&o.SentAt, &o.ViewedAt, &o.SignedAt, &o.DeclinedAt, &o.DeclineReason, &o.SignedName, &o.HasDocument, &o.CreatedBy, &o.CreatedAt,
-		&o.UpdatedAt, &o.Sequence, &o.DocHash, &o.PDFKey, &o.TemplateID, &o.Details, &o.Document, &o.CollaboratorIDs, &o.SentTo); err != nil {
+		&o.UpdatedAt, &o.Sequence, &o.DocHash, &o.PDFKey, &o.TemplateID, &o.Details, &o.Document, &o.CollaboratorIDs, &o.SentTo, &o.CandidateValues, &o.DeclineMessage); err != nil {
 		return nil, err
 	}
 	return &o, nil
@@ -278,27 +279,103 @@ WHERE id = $1::uuid AND tenant_id = $2::uuid AND job_id = $3::uuid AND status = 
 	})
 }
 
-// DeleteDraft implements applications.OfferStore. Its audit trail goes with it.
-func (s *Store) DeleteDraft(ctx context.Context, tenantID, jobID, appID, id string) error {
-	return s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `DELETE FROM hiring.app_offers
-WHERE id = $1::uuid AND tenant_id = $2::uuid AND job_id = $3::uuid AND application_id = $4::uuid AND status = 'draft'`, id, tenantID, jobID, appID)
-		if err != nil {
+// DeleteDraft implements applications.OfferStore. Its audit trail goes with it; the rows of its files stay until their
+// objects are deleted (ForgetOfferFiles).
+func (s *Store) DeleteDraft(ctx context.Context, tenantID, jobID, appID, id string) ([]string, error) {
+	var keys []string
+	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := draftOf(ctx, tx, tenantID, jobID, appID, id); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(array_agg(object_key), '{}')::text[] FROM hiring.app_offer_files
+WHERE offer_id = $1::uuid AND tenant_id = $2::uuid`, id, tenantID).Scan(&keys); err != nil {
+			return fmt.Errorf("appstore: files of offer: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM hiring.app_offers WHERE id = $1::uuid AND tenant_id = $2::uuid`, id, tenantID); err != nil {
 			return fmt.Errorf("appstore: delete offer: %w", err)
 		}
-		if tag.RowsAffected() > 0 {
-			return nil
-		}
-		var exists bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM hiring.app_offers
-WHERE id = $1::uuid AND tenant_id = $2::uuid AND job_id = $3::uuid AND application_id = $4::uuid)`, id, tenantID, jobID, appID).Scan(&exists)
-		if err != nil {
-			return fmt.Errorf("appstore: find offer: %w", err)
-		}
-		if exists {
-			return applications.ErrOfferNotDraft
-		}
+		return nil
+	})
+	return keys, err
+}
+
+// draftOf locks an offer that has to be a draft.
+func draftOf(ctx context.Context, tx pgx.Tx, tenantID, jobID, appID, id string) error {
+	var status string
+	err := tx.QueryRow(ctx, `SELECT status FROM hiring.app_offers
+WHERE id = $1::uuid AND tenant_id = $2::uuid AND job_id = $3::uuid AND application_id = $4::uuid FOR UPDATE`, id, tenantID, jobID, appID).Scan(&status)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
 		return ErrNotFound
+	case err != nil:
+		return fmt.Errorf("appstore: find offer: %w", err)
+	case status != applications.OfferDraft:
+		return applications.ErrOfferNotDraft
+	}
+	return nil
+}
+
+// RoomForOfferFile implements applications.OfferStore.
+func (s *Store) RoomForOfferFile(ctx context.Context, tenantID, offerID string) error {
+	return s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error { return roomForFile(ctx, tx, tenantID, offerID) })
+}
+
+func roomForFile(ctx context.Context, tx pgx.Tx, tenantID, offerID string) error {
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT count(*)::int FROM hiring.app_offer_files WHERE offer_id = $1::uuid AND tenant_id = $2::uuid`, offerID, tenantID).Scan(&n); err != nil {
+		return fmt.Errorf("appstore: count offer files: %w", err)
+	}
+	if n >= applications.MaxOfferFiles {
+		return applications.ErrTooManyFiles
+	}
+	return nil
+}
+
+// AddOfferFile implements applications.OfferStore.
+func (s *Store) AddOfferFile(ctx context.Context, tenantID, jobID, appID, offerID, actorID string, f *applications.ContractFile, pages int, key string) error {
+	return s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := draftOf(ctx, tx, tenantID, jobID, appID, offerID); err != nil {
+			return err
+		}
+		if err := roomForFile(ctx, tx, tenantID, offerID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO hiring.app_offer_files (id, tenant_id, application_id, offer_id, uploaded_by, filename, size, pages, sha256, object_key)
+VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, NULLIF($5, '')::uuid, $6, $7, $8, $9, $10)`,
+			f.ID, tenantID, appID, offerID, actorID, f.Filename, f.SizeBytes, pages, f.SHA256, key); err != nil {
+			return fmt.Errorf("appstore: save offer file: %w", err)
+		}
+		return nil
+	})
+}
+
+// OfferFile implements applications.OfferStore.
+func (s *Store) OfferFile(ctx context.Context, tenantID, offerID, id string) (*applications.ContractFile, error) {
+	if !formschema.IsUUID(id) {
+		return nil, ErrNotFound
+	}
+	f := applications.ContractFile{ContentType: "application/pdf"}
+	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT id::text, filename, size, sha256 FROM hiring.app_offer_files
+WHERE id = $1::uuid AND offer_id = $2::uuid AND tenant_id = $3::uuid`, id, offerID, tenantID).Scan(&f.ID, &f.Filename, &f.SizeBytes, &f.SHA256)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &f, nil
+}
+
+// ForgetOfferFiles implements applications.OfferStore.
+func (s *Store) ForgetOfferFiles(ctx context.Context, tenantID string, keys []string) error {
+	return s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM hiring.app_offer_files WHERE tenant_id = $1::uuid AND object_key = ANY($2::text[])`, tenantID, keys); err != nil {
+			return fmt.Errorf("appstore: forget offer files: %w", err)
+		}
+		return nil
 	})
 }
 
@@ -308,12 +385,15 @@ func (s *Store) SendOffer(ctx context.Context, tenantID, actorID string, o *appl
 		var was, templateID string
 		err := tx.QueryRow(ctx, `UPDATE hiring.app_offers x SET status = 'sent', token_hash = $4, doc_hash = $5, expires_at = $6, sent_at = $7, sent_by = NULLIF($8, '')::uuid, updated_at = $7, sent_to = $9
 FROM (SELECT id, status FROM hiring.app_offers WHERE id = $1::uuid AND tenant_id = $2::uuid AND job_id = $3::uuid FOR UPDATE) old
-WHERE x.id = old.id AND x.status IN ('draft', 'sent', 'viewed') RETURNING old.status, COALESCE(x.template_id::text, '')`,
-			o.ID, tenantID, o.JobID, tokenHash, o.DocHash, o.ExpiresAt, now, actorID, o.SentTo).Scan(&was, &templateID)
+WHERE x.id = old.id AND x.status IN ('draft', 'sent', 'viewed') AND x.sequence = $10 RETURNING old.status, COALESCE(x.template_id::text, '')`,
+			o.ID, tenantID, o.JobID, tokenHash, o.DocHash, o.ExpiresAt, now, actorID, o.SentTo, o.Sequence).Scan(&was, &templateID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			var exists bool
-			if qerr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM hiring.app_offers WHERE id = $1::uuid AND tenant_id = $2::uuid)`, o.ID, tenantID).Scan(&exists); qerr != nil || !exists {
+			var status string
+			if qerr := tx.QueryRow(ctx, `SELECT status FROM hiring.app_offers WHERE id = $1::uuid AND tenant_id = $2::uuid`, o.ID, tenantID).Scan(&status); qerr != nil {
 				return ErrNotFound
+			}
+			if status == applications.OfferDraft { // edited since it was read: what goes out must be what was hashed
+				return applications.ErrStale
 			}
 			return applications.ErrOfferClosed
 		}
@@ -427,7 +507,7 @@ WHERE tenant_id = $1::uuid AND token_hash = $2 AND $2 <> ''`, tenantID, tokenHas
 
 const viewOfferSQL = `
 SELECT o.id::text, o.application_id::text, o.status, o.title, o.body, o.compensation, COALESCE(to_char(o.start_date, 'YYYY-MM-DD'), ''),
-       o.expires_at, o.signed_at, o.signed_name, o.pdf_key <> '', a.candidate_name
+       o.expires_at, o.signed_at, o.signed_name, o.pdf_key <> '', a.candidate_name, o.document, o.candidate_values
 FROM hiring.app_offers o JOIN hiring.applications a ON a.id = o.application_id
 WHERE o.tenant_id = $1::uuid AND o.token_hash = $2 AND $2 <> '' FOR UPDATE OF o`
 
@@ -437,14 +517,17 @@ func (s *Store) ViewOffer(ctx context.Context, tenantID, tokenHash string, m app
 	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		var offerID, appID string
 		err := tx.QueryRow(ctx, viewOfferSQL, tenantID, tokenHash).Scan(&offerID, &appID, &p.Status, &p.Title, &p.Body, &p.Compensation, &p.StartDate,
-			&p.ExpiresAt, &p.SignedAt, &p.SignedName, &p.HasDocument, &p.CandidateName)
+			&p.ExpiresAt, &p.SignedAt, &p.SignedName, &p.HasDocument, &p.CandidateName, &p.Document, &p.Values)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return fmt.Errorf("appstore: view offer: %w", err)
 		}
-		p.ConsentText = applications.ConsentText
+		p.ConsentText, p.OfferID = applications.ConsentText, offerID
+		if p.Status == applications.OfferSigned && (p.SignedAt == nil || now.After(p.SignedAt.Add(applications.SignedLinkTTL))) {
+			return ErrNotFound
+		}
 		if (p.Status == applications.OfferSent || p.Status == applications.OfferViewed) && p.ExpiresAt != nil && p.ExpiresAt.Before(now) {
 			if _, err = tx.Exec(ctx, `UPDATE hiring.app_offers SET status = 'expired', updated_at = $2 WHERE id = $1::uuid`, offerID, now); err != nil {
 				return fmt.Errorf("appstore: expire offer: %w", err)
@@ -513,7 +596,7 @@ func (s *Store) SignOffer(ctx context.Context, tenantID string, r *applications.
 		if err != nil {
 			return err
 		}
-		if terms != docHash {
+		if terms != docHash || r.TermsHash != docHash {
 			return applications.ErrOfferUnavailable
 		}
 		// The application must still be in review: it may have been decided or withdrawn since the offer went out.
@@ -526,13 +609,18 @@ func (s *Store) SignOffer(ctx context.Context, tenantID string, r *applications.
 			}
 			return applications.ErrOfferUnavailable
 		}
-		// One use: the link stops working once the offer is signed.
-		if _, err = tx.Exec(ctx, `UPDATE hiring.app_offers SET status = 'signed', signed_at = $2, signed_name = $3, token_hash = '', updated_at = $2 WHERE id = $1::uuid`,
-			out.ID, r.Now, r.Name); err != nil {
+		var answers any // NULL for an offer without fields
+		if len(r.Values) > 0 {
+			answers = r.Values
+		}
+		// One use: nothing can be signed twice. The link still shows it for SignedLinkTTL, for the candidate's copy.
+		if _, err = tx.Exec(ctx, `UPDATE hiring.app_offers SET status = 'signed', signed_at = $2, signed_name = $3, candidate_values = $4::jsonb, updated_at = $2 WHERE id = $1::uuid`,
+			out.ID, r.Now, r.Name, answers); err != nil {
 			return fmt.Errorf("appstore: sign offer: %w", err)
 		}
 		if err = insertOfferEvent(ctx, tx, tenantID, out.ID, out.ApplicationID, "", applications.OfferEvSigned, r.Meta, map[string]any{
 			"name": r.Name, "doc_hash": docHash, "consent_version": applications.ConsentVersion, "consent_hash": r.ConsentHash,
+			"answers_hash": applications.AnswersHash(r.Values),
 		}); err != nil {
 			return err
 		}
@@ -562,7 +650,7 @@ func (s *Store) SignOffer(ctx context.Context, tenantID string, r *applications.
 }
 
 // DeclineOffer implements applications.OfferStore.
-func (s *Store) DeclineOffer(ctx context.Context, tenantID, tokenHash, reason string, m applications.Meta, now time.Time) error {
+func (s *Store) DeclineOffer(ctx context.Context, tenantID, tokenHash, reason, message string, m applications.Meta, now time.Time) error {
 	return s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		var offerID, appID, status string
 		var expires *time.Time
@@ -577,12 +665,12 @@ WHERE tenant_id = $1::uuid AND token_hash = $2 AND $2 <> '' FOR UPDATE`, tenantI
 		if (status != applications.OfferSent && status != applications.OfferViewed) || (expires != nil && expires.Before(now)) {
 			return applications.ErrOfferClosed
 		}
-		if _, err = tx.Exec(ctx, `UPDATE hiring.app_offers SET status = 'declined', declined_at = $2, decline_reason = $3, token_hash = '', updated_at = $2 WHERE id = $1::uuid`,
-			offerID, now, reason); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE hiring.app_offers SET status = 'declined', declined_at = $2, decline_reason = $3, decline_message = $4, token_hash = '', updated_at = $2 WHERE id = $1::uuid`,
+			offerID, now, reason, message); err != nil {
 			return fmt.Errorf("appstore: decline offer: %w", err)
 		}
 		// The reason is the candidate's words: it is kept on the offer, not on the timeline.
-		return insertOfferEvent(ctx, tx, tenantID, offerID, appID, "", applications.OfferEvDeclined, m, map[string]any{"has_reason": reason != ""})
+		return insertOfferEvent(ctx, tx, tenantID, offerID, appID, "", applications.OfferEvDeclined, m, map[string]any{"has_reason": reason != "" || message != ""})
 	})
 }
 

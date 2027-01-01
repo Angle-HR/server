@@ -6919,14 +6919,14 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "A short-lived link to the signed PDF: the letter, the signature and the audit trail. Only for a signed offer.",
+                "description": "A short-lived link. Of a signed offer: the contract, the signature and the audit trail. Of any other: the contract as it is now, with its fields in place; 404 while it has none.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "jobs"
                 ],
-                "summary": "The signed offer",
+                "summary": "An offer as a PDF",
                 "parameters": [
                     {
                         "type": "string",
@@ -6966,6 +6966,100 @@ const docTemplate = `{
                 }
             }
         },
+        "/jobs/{id}/applications/{app_id}/offers/{offer_id}/file": {
+            "post": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "Multipart form with one ` + "`" + `file` + "`" + ` part: a PDF or a Word file (.docx, .dotx), up to 10 MB and 100 pages. A Word file is made into a PDF, and ` + "`" + `url` + "`" + ` is always the PDF. The file has to pass a malware scan. It is on the offer once the offer is saved with it as ` + "`" + `document.file` + "`" + `. Only for a draft, which takes 20 files at most.",
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Upload a contract",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Application id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Offer id",
+                        "name": "offer_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "file",
+                        "description": "The contract",
+                        "name": "file",
+                        "in": "formData",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/internal_hiring_apphttp.ContractFileEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
         "/jobs/{id}/applications/{app_id}/offers/{offer_id}/send": {
             "post": {
                 "security": [
@@ -6973,7 +7067,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "Sends a draft, or sends an unanswered offer again: the new email carries a new link and the earlier link stops working.",
+                "description": "Sends a draft, or sends an unanswered offer again: the new email carries a new link and the earlier link stops working. An offer with a contract goes with its PDF attached (Offer-letter.pdf), besides the files in ` + "`" + `attachment_ids` + "`" + `. A contract from an uploaded file cannot be sent yet.",
                 "consumes": [
                     "application/json"
                 ],
@@ -10593,7 +10687,7 @@ const docTemplate = `{
         },
         "/public/offers/{token}": {
             "get": {
-                "description": "The offer behind the link in the candidate's email. No sign-in: the token in the link is the credential. Opening it is recorded as a view. ` + "`" + `can_respond` + "`" + ` says whether it can still be signed or declined.",
+                "description": "The offer behind the link in the candidate's email. No sign-in: the token in the link is the credential. Opening it is recorded as a view. ` + "`" + `can_respond` + "`" + ` says whether it can still be signed or declined. ` + "`" + `document` + "`" + ` is the contract with its fields.",
                 "produces": [
                     "application/json"
                 ],
@@ -10628,7 +10722,7 @@ const docTemplate = `{
         },
         "/public/offers/{token}/decline": {
             "post": {
-                "description": "The candidate says no, with an optional reason the company can read. The link works once.",
+                "description": "The candidate says no, with an optional reason and message the company can read. The link works once.",
                 "consumes": [
                     "application/json"
                 ],
@@ -10683,14 +10777,14 @@ const docTemplate = `{
         },
         "/public/offers/{token}/document": {
             "get": {
-                "description": "A short-lived link to the signed PDF, for the candidate who signed. The link of the email stops working once signed, so this is for the page shown right after signing.",
+                "description": "A short-lived link to the contract to read before signing, and to the signed PDF for a day after.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "offers"
                 ],
-                "summary": "The signed offer",
+                "summary": "The offer as a PDF",
                 "parameters": [
                     {
                         "type": "string",
@@ -10718,7 +10812,7 @@ const docTemplate = `{
         },
         "/public/offers/{token}/sign": {
             "post": {
-                "description": "The candidate types their full name and agrees to sign electronically. The time is the server's. The offer's terms are fixed; the signature, the hash of the letter, the consent, the IP address and the browser go into the audit trail, a signed PDF is made, and the candidate is hired. The link works once.",
+                "description": "The candidate types their full name and agrees to sign electronically. The time is the server's. The offer's terms are fixed; the signature, the hash of the letter, the consent, the IP address and the browser go into the audit trail, a signed PDF is made, and the candidate is hired. ` + "`" + `values` + "`" + ` are what they put in the contract's fields. Signing works once; the link still shows the offer and gives the signed PDF for a day.",
                 "consumes": [
                     "application/json"
                 ],
@@ -11227,18 +11321,24 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "content_type": {
+                    "description": "ContentType, SizeBytes and SHA256 are of the PDF.",
                     "type": "string"
                 },
                 "filename": {
+                    "description": "Filename is the name it was uploaded with: Contract.docx.",
                     "type": "string"
                 },
                 "id": {
+                    "type": "string"
+                },
+                "sha256": {
                     "type": "string"
                 },
                 "size_bytes": {
                     "type": "integer"
                 },
                 "url": {
+                    "description": "URL is a link to the PDF that works for an hour.",
                     "type": "string"
                 }
             }
@@ -11589,6 +11689,13 @@ const docTemplate = `{
                 "body": {
                     "type": "string"
                 },
+                "candidate_values": {
+                    "description": "CandidateValues are what the candidate put in the contract's fields, by field id: words, a date, true, or a\nsignature as an image's data URL.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
                 "collaborator_ids": {
                     "description": "CollaboratorIDs are the people working on the offer. It gives them no access.",
                     "type": "array",
@@ -11603,6 +11710,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "created_by": {
+                    "type": "string"
+                },
+                "decline_message": {
+                    "description": "DeclineMessage is what the candidate wrote beside the reason.",
                     "type": "string"
                 },
                 "decline_reason": {
@@ -11857,6 +11968,14 @@ const docTemplate = `{
                 "consent_text": {
                     "type": "string"
                 },
+                "document": {
+                    "description": "Document is the contract, or null for an offer of words alone.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.OfferDocument"
+                        }
+                    ]
+                },
                 "expires_at": {
                     "type": "string"
                 },
@@ -11867,10 +11986,31 @@ const docTemplate = `{
                 "job_title": {
                     "type": "string"
                 },
+                "names": {
+                    "description": "Names are who signs for each side, and SignedOn when they did: by candidate and company.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "party": {
+                    "description": "Party is whose link it is: candidate.",
+                    "type": "string"
+                },
                 "signed_at": {
                     "type": "string"
                 },
                 "signed_name": {
+                    "type": "string"
+                },
+                "signed_on": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "signer_name": {
+                    "description": "SignerName is who signs with the link.",
                     "type": "string"
                 },
                 "start_date": {
@@ -11881,6 +12021,13 @@ const docTemplate = `{
                 },
                 "title": {
                     "type": "string"
+                },
+                "values": {
+                    "description": "Values are what was put in the contract's fields, by field id.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -13870,6 +14017,14 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_hiring_apphttp.ContractFileEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.ContractFile"
+                }
+            }
+        },
         "internal_hiring_apphttp.CopyEnvelope": {
             "type": "object",
             "properties": {
@@ -13889,6 +14044,10 @@ const docTemplate = `{
         "internal_hiring_apphttp.DeclineRequest": {
             "type": "object",
             "properties": {
+                "message": {
+                    "description": "Message is what they want to say beside it.",
+                    "type": "string"
+                },
                 "reason": {
                     "type": "string"
                 }
@@ -14393,6 +14552,13 @@ const docTemplate = `{
                 "full_name": {
                     "description": "FullName is typed by the candidate: it is their signature.",
                     "type": "string"
+                },
+                "values": {
+                    "description": "Values are what they put in the contract's fields, by field id: words, a date (YYYY-MM-DD), true, or a signature\nas the data URL of an SVG, PNG or JPEG image. Every field of theirs has to be filled in.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
                 }
             }
         },

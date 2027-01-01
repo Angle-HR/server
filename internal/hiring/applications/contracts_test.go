@@ -140,10 +140,19 @@ func TestContractIsChecked(t *testing.T) {
 		change(&f)
 		return contract("words", f)
 	}
+	const known = "77777777-7777-4777-8777-777777777777"
+	find := func(id string) (*ContractFile, error) {
+		if id != known {
+			return nil, ErrNotFound
+		}
+		return &ContractFile{ID: known, Filename: "Contract.docx", SHA256: "abc"}, nil
+	}
 	many := make([]ContractField, MaxContractFields+1)
 	for name, d := range map[string]*OfferDocument{
 		"source":     {Source: "fax", Body: "words"},
-		"upload":     {Source: SourceUpload},
+		"no file":    {Source: SourceUpload},
+		"other file": {Source: SourceUpload, File: &ContractFile{ID: job}},
+		"file+words": {Source: SourceUpload, Body: "words", File: &ContractFile{ID: known}},
 		"template":   {Source: SourceTemplate, TemplateID: "ct-1"},
 		"nul":        contract("a\x00b"),
 		"too long":   contract(strings.Repeat("a", MaxOfferBody+1)),
@@ -158,9 +167,17 @@ func TestContractIsChecked(t *testing.T) {
 		"nul in id":  bad(func(f *ContractField) { f.ID = "a\x00" }),
 		"file early": {Source: SourceTemplate, File: &ContractFile{ID: "x"}},
 	} {
-		if err := (&Offer{}).setDocument(d, nil); !isCode(err, apperror.CodeValidationError) {
+		if err := (&Offer{}).setDocument(d, nil, find); !isCode(err, apperror.CodeValidationError) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	var o Offer
+	if err := o.setDocument(&OfferDocument{Source: SourceUpload, File: &ContractFile{ID: known, Filename: "Else.pdf", URL: "https://elsewhere.test"}}, nil, find); err != nil ||
+		o.Document.File.Filename != "Contract.docx" || o.Document.File.URL != "" || o.Document.File.SHA256 != "abc" {
+		t.Errorf("only the id of a file is taken: %+v %v", o.Document, err)
+	}
+	if err := o.sendable(); err != nil {
+		t.Errorf("a contract from a file has no words of its own, and can be sent: %v", err)
 	}
 	for name, d := range map[string]OfferDetails{"type": {ContractType: "gig"}, "pay": {PayType: "weekly"}, "currency": {Currency: "£"},
 		"date": {StartDate: "1 May"}, "order": {StartDate: "2027-02-01", EndDate: "2027-01-01"}, "long": {JobTitle: strings.Repeat("a", 201)}} {

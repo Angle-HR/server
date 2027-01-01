@@ -203,6 +203,11 @@ func insertMessage(ctx context.Context, tx pgx.Tx, tenantID string, m *applicati
 	if err = linkAttachments(ctx, tx, tenantID, m.AppID, out.ID, m.AttachmentIDs); err != nil {
 		return nil, err
 	}
+	for i := range m.Files {
+		if err = insertAttachment(ctx, tx, tenantID, m.JobID, m.AppID, m.SenderID, out.ID, &m.Files[i]); err != nil {
+			return nil, err
+		}
+	}
 	out.Attachments = []applications.Attachment{}
 	return out, nil
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/Angle-HR/server/internal/hiring/appstore"
 	"github.com/Angle-HR/server/internal/hiring/reapply"
 	"github.com/Angle-HR/server/internal/hiring/uploads"
+	"github.com/Angle-HR/server/internal/hiring/wordpdf"
 	"github.com/Angle-HR/server/internal/region"
 	"github.com/Angle-HR/server/internal/sensitive"
 	"github.com/Angle-HR/server/pkg/config"
@@ -68,6 +69,10 @@ func NewServices(d ServicesDeps) *Services {
 	}
 	s := &Services{Apply: apps, Lookup: &StoreLookup{Pool: pool}}
 
+	word := regionConverters()
+	if len(word) == 0 {
+		d.Log.Warn("Word contracts are off: neither GOTENBERG_URL nor any ANGLEHR_<REGION>_GOTENBERG_URL is set")
+	}
 	scanners := regionScanners()
 	if len(scanners) > 0 {
 		up := &uploads.Service{
@@ -112,6 +117,10 @@ func NewServices(d ServicesDeps) *Services {
 			svc.Blobs = files
 			svc.Docs = files
 			svc.Scanner = scanners[string(reg)]
+			svc.ContractPDF = offerdoc.Contracts{}
+			if w, ok := word[string(reg)]; ok {
+				svc.Word = w
+			}
 		} else {
 			d.Log.Warn("application file downloads are off for a region", "region", string(reg), "error", ferr)
 		}
@@ -170,6 +179,23 @@ func regionScanners() map[string]uploads.Scanner {
 		}
 	}
 	return scanners
+}
+
+// regionConverters is one Gotenberg server per region that has an address: ANGLEHR_<REGION>_GOTENBERG_URL, else
+// GOTENBERG_URL.
+func regionConverters() map[string]*wordpdf.Gotenberg {
+	fallback := strings.TrimSpace(os.Getenv("GOTENBERG_URL"))
+	converters := map[string]*wordpdf.Gotenberg{}
+	for _, reg := range dbrouter.Regions() {
+		addr := strings.TrimSpace(os.Getenv("ANGLEHR_" + strings.ToUpper(string(reg)) + "_GOTENBERG_URL"))
+		if addr == "" {
+			addr = fallback
+		}
+		if addr != "" {
+			converters[string(reg)] = &wordpdf.Gotenberg{URL: addr}
+		}
+	}
+	return converters
 }
 
 // newKeyring reads ANGLEHR_<REGION>_SENSITIVE_KEYS, as the monolith does. A variable that cannot be read leaves

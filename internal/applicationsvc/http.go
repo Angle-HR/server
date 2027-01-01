@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/go-chi/cors"
 
 	"github.com/Angle-HR/server/internal/hiring/apphttp"
+	"github.com/Angle-HR/server/internal/hiring/applications"
 	"github.com/Angle-HR/server/internal/session"
 	"github.com/Angle-HR/server/pkg/errreport"
 	"github.com/Angle-HR/server/pkg/logger"
@@ -22,6 +24,8 @@ import (
 const (
 	corsMaxAgeSeconds   = 300
 	maxRequestBodyBytes = 1 << 20 // 1 MB, as the monolith
+	// maxUploadBodyBytes is for the routes that take a file; they set their own, lower limits.
+	maxUploadBodyBytes = applications.MaxContractFileBytes + 64<<10
 )
 
 // HTTPDeps is what the HTTP server is built from.
@@ -44,13 +48,21 @@ type HTTPDeps struct {
 	Apps apphttp.Deps
 }
 
+// uploadRoute matches the routes that take a file. Those of the company are behind RequireAuth, and signing (a picture of
+// a signature) checks the link, before the body is read.
+var uploadRoute = regexp.MustCompile(`^/api/v1/jobs/[^/]+/applications/[^/]+/(email-attachments|offers/[^/]+/file)/?$|^/api/v1/public/offers/[^/]+/sign/?$`)
+
 // NewRouter builds the service's HTTP handler: /healthz, /readyz and the apphttp routes under /api/v1, with the
 // middleware stack of the monolith (body limit, request id, real ip, logging, recovery, CORS, origin guard).
 func NewRouter(d HTTPDeps) http.Handler {
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			req.Body = http.MaxBytesReader(w, req.Body, maxRequestBodyBytes)
+			limit := int64(maxRequestBodyBytes)
+			if req.Method == http.MethodPost && uploadRoute.MatchString(req.URL.Path) {
+				limit = maxUploadBodyBytes
+			}
+			req.Body = http.MaxBytesReader(w, req.Body, limit)
 			next.ServeHTTP(w, req)
 		})
 	})

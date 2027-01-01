@@ -15,7 +15,7 @@ Docker is the only environment the microservice split is tested in for now. Comp
 | --- | --- |
 | `make local-up` | Build and start the base stack (postgres x6 DBs, redis, minio, migrate, server, mailhog, email-worker, fluvio-ui, nats) and wait until healthy |
 | `make local-grpc-certs` | Throwaway dev CA and per-service certificates in `deploy/local/certs` (gitignored) for `GRPC_AUTH=mtls` |
-| `make local-up PROFILES="identity org"` | Also build and run those service profiles. Others: `hiring applications notifications web-bff admin-bff`, `split` (all seven), `web`, `clamav` |
+| `make local-up PROFILES="identity org"` | Also build and run those service profiles. Others: `hiring applications notifications web-bff admin-bff`, `split` (all seven), `web`, `clamav`, `gotenberg` (Word contracts; set `GOTENBERG_URL=http://gotenberg:3000`) |
 | `make local-smoke` | `scripts/smoke-split.sh`: health of every running service; profiles that are off show SKIP |
 | `make local-e2e` | `scripts/e2e-auth.sh` (AUTH_MODE=cookie by default, `AUTH_MODE=bearer` for the old mode) then `scripts/e2e-onboarding.sh` |
 | `make local-e2e-all` | On ONE FRESH stack (`make local-reset` first): `e2e-auth`, `e2e-apply`, `e2e-identity`, `e2e-couplings` (deletes the company `e2e-apply` made), `e2e-admin-totp` (last: its lockout step blocks the bootstrap admin for 15 minutes). With `ADMIN_TOTP_REQUIRED=true` the first admin login (`e2e-apply`) enrols the bootstrap admin and the later scripts complete TOTP with `cmd/tools/totpcode` (`scripts/lib/e2e-common.sh`) |

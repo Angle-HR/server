@@ -94,13 +94,18 @@ type Offer struct {
 	SignedAt      *time.Time `json:"signed_at,omitempty"`
 	DeclinedAt    *time.Time `json:"declined_at,omitempty"`
 	DeclineReason string     `json:"decline_reason,omitempty"`
-	SignedName    string     `json:"signed_name,omitempty"`
+	// DeclineMessage is what the candidate wrote beside the reason.
+	DeclineMessage string `json:"decline_message,omitempty"`
+	SignedName     string `json:"signed_name,omitempty"`
 	// Details are the terms as they were entered. Left out for an offer made without them.
 	Details *OfferDetails `json:"details,omitempty"`
 	// Document is the contract, or null until it is set up. An offer of words alone shows them as one without fields.
 	Document *OfferDocument `json:"document"`
 	// CollaboratorIDs are the people working on the offer. It gives them no access.
 	CollaboratorIDs []string `json:"collaborator_ids"`
+	// CandidateValues are what the candidate put in the contract's fields, by field id: words, a date, true, or a
+	// signature as an image's data URL.
+	CandidateValues map[string]string `json:"candidate_values,omitempty"`
 	// SentTo is the address the offer was last sent to.
 	SentTo string `json:"sent_to,omitempty"`
 	// HasDocument is true once the signed document exists.
@@ -168,6 +173,32 @@ type PublicOffer struct {
 	ConsentText string `json:"consent_text"`
 	// HasDocument is true once the signed document exists.
 	HasDocument bool `json:"has_document"`
+	// Document is the contract, or null for an offer of words alone.
+	Document *OfferDocument `json:"document"`
+	// Party is whose link it is: candidate.
+	Party string `json:"party"`
+	// SignerName is who signs with the link.
+	SignerName string `json:"signer_name"`
+	// Names are who signs for each side, and SignedOn when they did: by candidate and company.
+	Names    map[string]string    `json:"names"`
+	SignedOn map[string]time.Time `json:"signed_on"`
+	// Values are what was put in the contract's fields, by field id.
+	Values map[string]string `json:"values"`
+
+	// OfferID is internal.
+	OfferID string `json:"-"`
+}
+
+// sides fills in who signs, and when they did.
+func (p *PublicOffer) sides() {
+	p.Party, p.SignerName = "candidate", p.CandidateName
+	p.Names, p.SignedOn = map[string]string{"candidate": p.CandidateName}, map[string]time.Time{}
+	if p.SignedAt != nil {
+		p.SignedOn["candidate"] = *p.SignedAt
+	}
+	if p.Values == nil {
+		p.Values = map[string]string{}
+	}
 }
 
 // Meta is who acted and from where, for the audit trail.
@@ -187,6 +218,9 @@ type SignRecord struct {
 	Meta            Meta
 	ConsentHash     string
 	RetentionMonths int
+	// Values are what they put in the contract's fields, checked against the terms with TermsHash.
+	Values    map[string]string
+	TermsHash string
 	// Confirmation is the message that tells the candidate their signature was recorded.
 	Confirmation *NewMessage
 }
@@ -206,8 +240,16 @@ type OfferStore interface {
 	CreateOffer(ctx context.Context, tenantID, actorID string, o *Offer) error
 	// SaveDraft replaces a draft that is still at prevSeq (ErrStale otherwise); ErrOfferNotDraft for any other status.
 	SaveDraft(ctx context.Context, tenantID, actorID string, o *Offer, prevSeq int) error
-	// DeleteDraft removes a draft; ErrOfferNotDraft for any other status.
-	DeleteDraft(ctx context.Context, tenantID, jobID, appID, id string) error
+	// DeleteDraft removes a draft and returns the keys of the files uploaded to it; ErrOfferNotDraft for any other status.
+	DeleteDraft(ctx context.Context, tenantID, jobID, appID, id string) ([]string, error)
+	// RoomForOfferFile returns ErrTooManyFiles when an offer already has MaxOfferFiles.
+	RoomForOfferFile(ctx context.Context, tenantID, offerID string) error
+	// AddOfferFile saves a file uploaded to a draft (ErrOfferNotDraft otherwise). ErrTooManyFiles when it has MaxOfferFiles.
+	AddOfferFile(ctx context.Context, tenantID, jobID, appID, offerID, actorID string, f *ContractFile, pages int, key string) error
+	// OfferFile is a file uploaded to an offer.
+	OfferFile(ctx context.Context, tenantID, offerID, id string) (*ContractFile, error)
+	// ForgetOfferFiles removes the rows of files whose objects are gone.
+	ForgetOfferFiles(ctx context.Context, tenantID string, keys []string) error
 	// SendOffer makes the offer sent with a new link (replacing any earlier one), writes the message that carries
 	// the link, and the audit entry. Allowed from draft, sent and viewed.
 	SendOffer(ctx context.Context, tenantID, actorID string, o *Offer, tokenHash string, msg *NewMessage, now time.Time) error
@@ -221,7 +263,7 @@ type OfferStore interface {
 	ViewOffer(ctx context.Context, tenantID, tokenHash string, m Meta, now time.Time) (*PublicOffer, error)
 	// SignOffer records the signature and, in the same transaction, hires the candidate.
 	SignOffer(ctx context.Context, tenantID string, r *SignRecord) (*Offer, error)
-	DeclineOffer(ctx context.Context, tenantID, tokenHash, reason string, m Meta, now time.Time) error
+	DeclineOffer(ctx context.Context, tenantID, tokenHash, reason, message string, m Meta, now time.Time) error
 	// DocumentData loads a signed offer with its audit trail, to write the document.
 	DocumentData(ctx context.Context, tenantID, offerID string) (*DocumentData, error)
 	SetOfferDocument(ctx context.Context, tenantID, offerID, key string) error
@@ -237,14 +279,17 @@ type DocumentData struct {
 	ConsentHash   string
 	SignerIP      string
 	SignerAgent   string
+	// File is the uploaded contract, when it is one.
+	File []byte
 }
 
 // DocWriter turns signed offer data into a PDF.
-type DocWriter func(d *DocumentData) ([]byte, error)
+type DocWriter func(ctx context.Context, d *DocumentData) ([]byte, error)
 
 // OfferDocs stores signed documents and links to them. blob.BlobStore implements it.
 type OfferDocs interface {
 	Put(ctx context.Context, key string, r io.Reader, size int64, contentType string) error
+	Open(ctx context.Context, key string) (io.ReadCloser, error)
 	PresignGet(ctx context.Context, key string, opts blob.GetOptions) (string, error)
 	Delete(ctx context.Context, key string) error
 }
@@ -628,7 +673,9 @@ func (s *Service) CreateOffer(ctx context.Context, c Caller, jobID, appID string
 	}
 	vals := s.offerValues(ctx, c, st, o)
 	if in.Document != nil {
-		if err = o.setDocument(in.Document, vals); err != nil {
+		// A file is uploaded to a draft, so a new offer has none yet.
+		none := func(string) (*ContractFile, error) { return nil, ErrNotFound }
+		if err = o.setDocument(in.Document, vals, none); err != nil {
 			return nil, err
 		}
 	} else {
@@ -722,14 +769,17 @@ func (s *Service) UpdateOffer(ctx context.Context, c Caller, jobID, appID, id st
 			return nil, err
 		}
 	}
+	find := func(fid string) (*ContractFile, error) { return os.OfferFile(ctx, c.OrgID, o.ID, fid) }
 	if p.ClearDocument {
 		o.Document, o.Body, o.TemplateID = nil, "", ""
 	}
 	switch {
 	case p.Document != nil:
-		if err = o.setDocument(p.Document, vals); err != nil {
+		if err = o.setDocument(p.Document, vals, find); err != nil {
 			return nil, err
 		}
+	case p.Body != nil && o.Document != nil && o.Document.Source == SourceUpload:
+		return nil, invalid("body", "a contract is words or a file, not both")
 	case p.Body != nil:
 		b, berr := cleanOfferText("body", *p.Body, MaxOfferBody, false)
 		if berr != nil {
@@ -740,7 +790,7 @@ func (s *Service) UpdateOffer(ctx context.Context, c Caller, jobID, appID, id st
 			o.Document.Body = o.Body
 		}
 	case o.Document != nil: // the pay or the date may be what it was waiting for
-		if err = o.setDocument(o.Document, vals); err != nil {
+		if err = o.setDocument(o.Document, vals, find); err != nil {
 			return nil, err
 		}
 	}
@@ -748,7 +798,7 @@ func (s *Service) UpdateOffer(ctx context.Context, c Caller, jobID, appID, id st
 	if err = os.SaveDraft(ctx, c.OrgID, c.UserID, o, prev); err != nil {
 		return nil, err
 	}
-	return o, nil
+	return o, s.linkFile(ctx, c.OrgID, o)
 }
 
 // DeleteDraft throws a draft away. An offer that was sent is withdrawn instead, and kept.
@@ -760,7 +810,12 @@ func (s *Service) DeleteDraft(ctx context.Context, c Caller, jobID, appID, id st
 	if !formschema.IsUUID(id) {
 		return ErrNotFound
 	}
-	return os.DeleteDraft(ctx, c.OrgID, jobID, appID, id)
+	keys, err := os.DeleteDraft(ctx, c.OrgID, jobID, appID, id)
+	if err != nil {
+		return err
+	}
+	s.forgetFiles(ctx, os, c.OrgID, append(keys, contractKey(c.OrgID, id)))
+	return nil
 }
 
 // OfferSend is how an offer goes out.
@@ -830,7 +885,13 @@ func (s *Service) sendOffer(ctx context.Context, c Caller, os OfferStore, st *Ch
 		return nil, err
 	}
 	msg.Secret, msg.ScheduledAt = token, now
+	if err = s.attachContract(ctx, c, st, o, msg); err != nil {
+		return nil, err
+	}
 	if err = os.SendOffer(ctx, c.OrgID, c.UserID, o, hash, msg, now); err != nil {
+		for _, f := range msg.Files {
+			_ = s.Docs.Delete(context.WithoutCancel(ctx), f.ObjectKey)
+		}
 		return nil, err
 	}
 	o.Status, o.SentAt, o.ViewedAt = OfferSent, &now, nil
@@ -861,7 +922,16 @@ func (s *Service) Offers(ctx context.Context, c Caller, jobID, appID string) ([]
 	if !formschema.IsUUID(appID) {
 		return nil, ErrNotFound
 	}
-	return os.Offers(ctx, c.OrgID, jobID, appID, s.now())
+	list, err := os.Offers(ctx, c.OrgID, jobID, appID, s.now())
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if err = s.linkFile(ctx, c.OrgID, &list[i]); err != nil {
+			return nil, err
+		}
+	}
+	return list, nil
 }
 
 // OfferAudit returns an offer's audit trail, oldest first.
@@ -896,7 +966,11 @@ func (s *Service) OfferDocument(ctx context.Context, c Caller, jobID, appID, id 
 		return nil, err
 	}
 	if o.Status != OfferSigned {
-		return nil, ErrNotFound
+		st, err := s.loadChange(ctx, c, jobID, appID)
+		if err != nil {
+			return nil, err
+		}
+		return s.contractLink(ctx, c.OrgID, o, st.Company, st.Name)
 	}
 	return s.documentLink(ctx, os, c.OrgID, o)
 }
@@ -926,7 +1000,10 @@ func (s *Service) writeDocument(ctx context.Context, os OfferStore, tenantID, of
 	if err != nil {
 		return "", err
 	}
-	pdf, err := s.DocWriter(d)
+	if d.File, err = s.contractFile(ctx, tenantID, &d.Offer); err != nil {
+		return "", err
+	}
+	pdf, err := s.DocWriter(ctx, d)
 	if err != nil {
 		return "", fmt.Errorf("applications: write the signed offer: %w", err)
 	}
@@ -958,6 +1035,15 @@ func (s *Service) ViewOffer(ctx context.Context, tenantID, tokenHash string, m M
 			p.Company, p.JobTitle = j.Company, j.Title
 		}
 	}
+	p.sides()
+	if p.Document != nil {
+		p.Document.TemplateID = "" // the company's own business
+		if p.Document.File != nil && s.Docs != nil {
+			if p.Document.File.URL, err = s.fileURL(ctx, tenantID, p.OfferID, p.Document.File.ID); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return p, nil
 }
 
@@ -973,16 +1059,16 @@ func (s *Service) OfferTenant(ctx context.Context, tokenHash string) (string, er
 // SignOffer records the candidate's signature. Signing hires them: the application moves to Hired in the same
 // transaction, the retention clock starts and the candidate gets a confirmation. The signed document is written
 // afterwards, and again on demand if that fails.
-func (s *Service) SignOffer(ctx context.Context, tenantID, tokenHash, fullName string, consent bool, m Meta) (*PublicOffer, error) {
+func (s *Service) SignOffer(ctx context.Context, tenantID, tokenHash string, in SignInput, m Meta) (*PublicOffer, error) {
 	os, err := s.offers()
 	if err != nil {
 		return nil, err
 	}
-	name := strings.Join(strings.Fields(fullName), " ")
+	name := strings.Join(strings.Fields(in.FullName), " ")
 	if utf8.RuneCountInString(name) < 2 || utf8.RuneCountInString(name) > MaxSignedName || strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return nil, invalid("full_name", "type your full name")
 	}
-	if !consent {
+	if !in.Consent {
 		return nil, invalid("consent", "you need to agree to sign electronically")
 	}
 	ref, err := os.OfferByToken(ctx, tenantID, tokenHash)
@@ -1001,8 +1087,23 @@ func (s *Service) SignOffer(ctx context.Context, tenantID, tokenHash, fullName s
 	if err != nil {
 		return nil, err
 	}
+	if ref.Status != OfferSent && ref.Status != OfferViewed {
+		return nil, ErrOfferClosed
+	}
 	now := s.now().UTC()
-	rec := &SignRecord{TokenHash: tokenHash, Name: name, Now: now, Meta: m, ConsentHash: ConsentHash(), RetentionMonths: j.RetentionMonths}
+	cur, err := os.Offer(ctx, tenantID, ref.JobID, ref.AppID, ref.OfferID, now)
+	if err != nil {
+		return nil, err
+	}
+	var fields []ContractField
+	if cur.Document != nil {
+		fields = cur.Document.Fields
+	}
+	values, err := s.cleanAnswers(ctx, fields, in.Values)
+	if err != nil {
+		return nil, err
+	}
+	rec := &SignRecord{Values: values, TermsHash: cur.DocHash, TokenHash: tokenHash, Name: name, Now: now, Meta: m, ConsentHash: ConsentHash(), RetentionMonths: j.RetentionMonths}
 	rec.Confirmation = &NewMessage{JobID: ref.JobID, AppID: ref.AppID, Company: j.Company, JobTitle: j.Title, Status: MsgQueued, ScheduledAt: now,
 		Subject: "We recorded your signature for " + j.Title,
 		Body: fmt.Sprintf("Hi %s,\n\nThank you. %s has your signature on the offer for %s, recorded on %s. They will be in touch with the next steps.",
@@ -1017,12 +1118,14 @@ func (s *Service) SignOffer(ctx context.Context, tenantID, tokenHash, fullName s
 	if s.Docs != nil && s.DocWriter != nil {
 		_, _ = s.writeDocument(ctx, os, tenantID, o.ID) // best effort: written again on demand
 	}
-	return &PublicOffer{Status: OfferSigned, Title: o.Title, Body: o.Body, Company: j.Company, JobTitle: j.Title, CandidateName: st.Name,
+	out := &PublicOffer{Status: OfferSigned, Title: o.Title, Body: o.Body, Company: j.Company, JobTitle: j.Title, CandidateName: st.Name,
 		Compensation: o.Compensation, StartDate: o.StartDate, SignedAt: o.SignedAt, SignedName: o.SignedName, ConsentText: ConsentText,
-		HasDocument: s.Docs != nil && s.DocWriter != nil}, nil
+		HasDocument: s.Docs != nil && s.DocWriter != nil, Values: values}
+	out.sides()
+	return out, nil
 }
 
-// PublicOfferDocument returns a link to the signed document to the candidate who signed.
+// PublicOfferDocument returns a link to the contract to the candidate it was sent to: as it is, or as they signed it.
 func (s *Service) PublicOfferDocument(ctx context.Context, tenantID, tokenHash string) (*FileLink, error) {
 	os, err := s.offers()
 	if err != nil {
@@ -1036,14 +1139,28 @@ func (s *Service) PublicOfferDocument(ctx context.Context, tenantID, tokenHash s
 	if err != nil {
 		return nil, err
 	}
-	if o.Status != OfferSigned {
-		return nil, ErrNotFound
+	switch o.Status {
+	case OfferSigned:
+		if o.SignedAt == nil || s.now().After(o.SignedAt.Add(SignedLinkTTL)) {
+			return nil, ErrNotFound
+		}
+		return s.documentLink(ctx, os, tenantID, o)
+	case OfferSent, OfferViewed: // to read before signing
+		st, err := s.Store.LoadChange(ctx, tenantID, ref.JobID, ref.AppID)
+		if err != nil {
+			return nil, err
+		}
+		j, err := s.Jobs.JobSummary(ctx, tenantID, ref.JobID)
+		if err != nil {
+			return nil, err
+		}
+		return s.contractLink(ctx, tenantID, o, j.Company, st.Name)
 	}
-	return s.documentLink(ctx, os, tenantID, o)
+	return nil, ErrNotFound
 }
 
 // DeclineOffer records that the candidate said no.
-func (s *Service) DeclineOffer(ctx context.Context, tenantID, tokenHash, reason string, m Meta) error {
+func (s *Service) DeclineOffer(ctx context.Context, tenantID, tokenHash, reason, message string, m Meta) error {
 	os, err := s.offers()
 	if err != nil {
 		return err
@@ -1052,5 +1169,9 @@ func (s *Service) DeclineOffer(ctx context.Context, tenantID, tokenHash, reason 
 	if utf8.RuneCountInString(reason) > MaxDeclineReason {
 		return invalid("reason", fmt.Sprintf("keep this under %d characters", MaxDeclineReason+1))
 	}
-	return os.DeclineOffer(ctx, tenantID, tokenHash, reason, m, s.now().UTC())
+	message = strings.TrimSpace(strings.ReplaceAll(message, "\r\n", "\n"))
+	if err = plainText("message", message, MaxDeclineReason, true); err != nil {
+		return err
+	}
+	return os.DeclineOffer(ctx, tenantID, tokenHash, reason, message, m, s.now().UTC())
 }

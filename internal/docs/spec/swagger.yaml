@@ -166,6 +166,16 @@ definitions:
                 description: 'Reason says why it was left where it is: not_found, flagged (review it first), final, invalid or changed.'
                 type: string
         type: object
+    github_com_Angle-HR_server_internal_hiring_applications.CandidateFields:
+        properties:
+            email:
+                type: string
+            name:
+                type: string
+            phone:
+                description: Phone is in E.164, or "" for none.
+                type: string
+        type: object
     github_com_Angle-HR_server_internal_hiring_applications.CompareItem:
         properties:
             country:
@@ -229,6 +239,42 @@ definitions:
                     type: array
                 type: array
         type: object
+    github_com_Angle-HR_server_internal_hiring_applications.ContractField:
+        properties:
+            height:
+                type: number
+            id:
+                type: string
+            kind:
+                description: Kind is signature, date, text, full_name, date_signed, checkbox or company.
+                type: string
+            part:
+                description: Part is the paragraph or page it hangs from, by position from 0.
+                type: integer
+            party:
+                description: 'Party is who fills it in: candidate or company.'
+                type: string
+            width:
+                type: number
+            x:
+                description: X and Y are from the part's top left, on a page 800 wide.
+                type: number
+            "y":
+                type: number
+        type: object
+    github_com_Angle-HR_server_internal_hiring_applications.ContractFile:
+        properties:
+            content_type:
+                type: string
+            filename:
+                type: string
+            id:
+                type: string
+            size_bytes:
+                type: integer
+            url:
+                type: string
+        type: object
     github_com_Angle-HR_server_internal_hiring_applications.Detail:
         properties:
             answers:
@@ -240,8 +286,14 @@ definitions:
                 items:
                     type: string
                 type: array
+            can_change_job:
+                type: boolean
             can_decide:
                 description: CanDecide tells the client whether to offer status changes and review decisions.
+                type: boolean
+            can_delete:
+                type: boolean
+            can_edit:
                 type: boolean
             consent_given_at:
                 type: string
@@ -454,6 +506,11 @@ definitions:
                 type: string
             body:
                 type: string
+            collaborator_ids:
+                description: CollaboratorIDs are the people working on the offer. It gives them no access.
+                items:
+                    type: string
+                type: array
             compensation:
                 type: string
             created_at:
@@ -464,6 +521,14 @@ definitions:
                 type: string
             declined_at:
                 type: string
+            details:
+                allOf:
+                    - $ref: '#/definitions/github_com_Angle-HR_server_internal_hiring_applications.OfferDetails'
+                description: Details are the terms as they were entered. Left out for an offer made without them.
+            document:
+                allOf:
+                    - $ref: '#/definitions/github_com_Angle-HR_server_internal_hiring_applications.OfferDocument'
+                description: Document is the contract, or null until it is set up. An offer of words alone shows them as one without fields.
             expires_at:
                 type: string
             has_document:
@@ -474,6 +539,9 @@ definitions:
             job_id:
                 type: string
             sent_at:
+                type: string
+            sent_to:
+                description: SentTo is the address the offer was last sent to.
                 type: string
             signed_at:
                 type: string
@@ -488,6 +556,48 @@ definitions:
             updated_at:
                 type: string
             viewed_at:
+                type: string
+        type: object
+    github_com_Angle-HR_server_internal_hiring_applications.OfferDetails:
+        properties:
+            amount:
+                description: 'Amount is as it was typed: 39,000.'
+                type: string
+            contract_type:
+                description: ContractType is full_time, part_time or freelance.
+                type: string
+            currency:
+                description: Currency is a three-letter code.
+                type: string
+            department:
+                type: string
+            end_date:
+                type: string
+            job_title:
+                type: string
+            pay_type:
+                description: PayType is hourly, monthly or annually.
+                type: string
+            start_date:
+                description: StartDate and EndDate are YYYY-MM-DD, or empty.
+                type: string
+        type: object
+    github_com_Angle-HR_server_internal_hiring_applications.OfferDocument:
+        properties:
+            body:
+                description: 'Body is the words: `# ` and `## ` start headings, blank lines part paragraphs.'
+                type: string
+            fields:
+                items:
+                    $ref: '#/definitions/github_com_Angle-HR_server_internal_hiring_applications.ContractField'
+                type: array
+            file:
+                $ref: '#/definitions/github_com_Angle-HR_server_internal_hiring_applications.ContractFile'
+            source:
+                description: Source is template, for words, or upload, for a file.
+                type: string
+            template_id:
+                description: TemplateID is the offer template it was made from, or empty.
                 type: string
         type: object
     github_com_Angle-HR_server_internal_hiring_applications.OfferEvent:
@@ -513,11 +623,26 @@ definitions:
         properties:
             body:
                 type: string
+            created_at:
+                type: string
             id:
+                type: string
+            last_used_at:
                 type: string
             name:
                 type: string
+            owner_id:
+                description: OwnerID is who made it, and OwnerName their name when it is known.
+                type: string
+            owner_name:
+                type: string
             updated_at:
+                type: string
+            uses:
+                description: Uses is how many offers made from it were sent, and LastUsedAt when the last one was.
+                type: integer
+            visibility:
+                description: Visibility is VisibleToMe or VisibleToEveryone.
                 type: string
         type: object
     github_com_Angle-HR_server_internal_hiring_applications.Page:
@@ -1891,10 +2016,25 @@ definitions:
             data:
                 $ref: '#/definitions/github_com_Angle-HR_server_internal_hiring_applications.CompareResult'
         type: object
+    internal_hiring_apphttp.CopyEnvelope:
+        properties:
+            data:
+                $ref: '#/definitions/internal_hiring_apphttp.CopyResult'
+        type: object
+    internal_hiring_apphttp.CopyResult:
+        properties:
+            id:
+                type: string
+        type: object
     internal_hiring_apphttp.DeclineRequest:
         properties:
             reason:
                 type: string
+        type: object
+    internal_hiring_apphttp.EditedEnvelope:
+        properties:
+            data:
+                $ref: '#/definitions/github_com_Angle-HR_server_internal_hiring_applications.Detail'
         type: object
     internal_hiring_apphttp.EmailSettings:
         properties:
@@ -2008,6 +2148,11 @@ definitions:
                     $ref: '#/definitions/github_com_Angle-HR_server_internal_hiring_applications.Interview'
                 type: array
         type: object
+    internal_hiring_apphttp.JobRequest:
+        properties:
+            job_id:
+                type: string
+        type: object
     internal_hiring_apphttp.MessageEnvelope:
         properties:
             data:
@@ -2097,8 +2242,20 @@ definitions:
         properties:
             body:
                 type: string
+            collaborator_ids:
+                description: CollaboratorIDs replace the people working on the offer.
+                items:
+                    type: string
+                type: array
             compensation:
                 type: string
+            details:
+                allOf:
+                    - $ref: '#/definitions/github_com_Angle-HR_server_internal_hiring_applications.OfferDetails'
+                description: Details replace all the terms.
+            document:
+                description: Document replaces the contract, and with it the letter; null takes it off.
+                type: object
             start_date:
                 type: string
             title:
@@ -2107,10 +2264,26 @@ definitions:
     internal_hiring_apphttp.OfferRequest:
         properties:
             body:
-                description: 'Body is the letter. Placeholders: {{candidate_name}}, {{job_title}}, {{company}}, {{sender_name}}, {{start_date}}, {{compensation}}.'
+                description: |-
+                    Body is the letter. A draft can be without one. Placeholders: {{candidate_name}} (or {{full_name}}), {{job_title}},
+                    {{company}} (or {{company_name}}), {{sender_name}}, {{start_date}}, {{compensation}}. {{contract_type}} and
+                    {{company_address}} are kept as they are, and have to be filled in before it is sent.
                 type: string
+            collaborator_ids:
+                description: CollaboratorIDs are people of the company who work on the offer (at most 20). It gives them no access.
+                items:
+                    type: string
+                type: array
             compensation:
                 type: string
+            details:
+                allOf:
+                    - $ref: '#/definitions/github_com_Angle-HR_server_internal_hiring_applications.OfferDetails'
+                description: Details are the terms as they were entered. compensation and start_date follow them when left out.
+            document:
+                allOf:
+                    - $ref: '#/definitions/github_com_Angle-HR_server_internal_hiring_applications.OfferDocument'
+                description: Document is the contract. Its body is the letter, whatever body says.
             expires_in_days:
                 description: 'ExpiresInDays is how long the link works: 7 by default, 30 at most.'
                 type: integer
@@ -2129,6 +2302,13 @@ definitions:
         type: object
     internal_hiring_apphttp.OfferSendRequest:
         properties:
+            email:
+                allOf:
+                    - $ref: '#/definitions/internal_hiring_apphttp.MessageRequest'
+                description: |-
+                    Email is the message that carries the link, in place of the standard one. Besides the placeholders of any email it
+                    has {{offer_link}} and {{offer_deadline}}. The offer's address by its id (/offers/{offer_id}) becomes the link too,
+                    and an email with neither gets the link at its end. It cannot be scheduled.
             expires_in_days:
                 type: integer
         type: object
@@ -2142,6 +2322,9 @@ definitions:
             body:
                 type: string
             name:
+                type: string
+            visibility:
+                description: Visibility is me or everyone (the default). Only the person who made a template can set it to me.
                 type: string
         type: object
     internal_hiring_apphttp.OfferTemplatesEnvelope:
@@ -6378,7 +6561,7 @@ paths:
                 - hiring
     /hiring/offer-templates:
         get:
-            description: The company's reusable offer letters.
+            description: The team's reusable offer letters, and the caller's own private ones, with who made each and how many offers made from it were sent.
             produces:
                 - application/json
             responses:
@@ -7268,6 +7451,41 @@ paths:
             tags:
                 - jobs
     /jobs/{id}/applications/{app_id}:
+        delete:
+            description: It is hidden at once and erased with its files 30 days later, unless restored. Needs job.manage_any, or to have copied it in the last 15 minutes. Refused while an offer is out.
+            parameters:
+                - description: Job id
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Application id
+                  in: path
+                  name: app_id
+                  required: true
+                  type: string
+            produces:
+                - application/json
+            responses:
+                "204":
+                    description: No Content
+                "403":
+                    description: Forbidden
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "404":
+                    description: Not Found
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "409":
+                    description: Conflict
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+            security:
+                - SessionCookie: []
+            summary: Delete an application
+            tags:
+                - jobs
         get:
             description: Returns the answers (special category answers are never returned), the files, the flags and the review. Opening is recorded in the job's audit log; the first opening takes the application out of the job's new count. Whoever may decide a flagged application and opens it becomes its reviewer.
             parameters:
@@ -7295,6 +7513,55 @@ paths:
             security:
                 - SessionCookie: []
             summary: Open an application
+            tags:
+                - jobs
+        patch:
+            consumes:
+                - application/json
+            description: All three are sent; phone is E.164 or "" for none. The application's answers change with it. An edit that changes something is written to the timeline (`candidate_edited`, with old and new values) and the audit log (the fields only). Refused when another candidate of the job has the email (409), or with a phone when the job's form has no phone question. Needs the right to decide the application. Returns the application.
+            parameters:
+                - description: Job id
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Application id
+                  in: path
+                  name: app_id
+                  required: true
+                  type: string
+                - description: Details
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/github_com_Angle-HR_server_internal_hiring_applications.CandidateFields'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/internal_hiring_apphttp.EditedEnvelope'
+                "400":
+                    description: Bad Request
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "403":
+                    description: Forbidden
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "404":
+                    description: Not Found
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "409":
+                    description: Conflict
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+            security:
+                - SessionCookie: []
+            summary: Put right a candidate's name, email and phone
             tags:
                 - jobs
     /jobs/{id}/applications/{app_id}/activity:
@@ -7383,6 +7650,56 @@ paths:
             security:
                 - SessionCookie: []
             summary: Set who looks after an application
+            tags:
+                - jobs
+    /jobs/{id}/applications/{app_id}/copy:
+        post:
+            consumes:
+                - application/json
+            description: 'A new application in the other job''s Applied stage with what the candidate sent: details, answers and files. Nothing the team added goes with it, nor special category answers. The candidate stays in this job. Whoever made the copy can delete it within 15 minutes (Undo). The other job must be published or paused.'
+            parameters:
+                - description: Job id
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Application id
+                  in: path
+                  name: app_id
+                  required: true
+                  type: string
+                - description: The other job
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/internal_hiring_apphttp.JobRequest'
+            produces:
+                - application/json
+            responses:
+                "201":
+                    description: Created
+                    schema:
+                        $ref: '#/definitions/internal_hiring_apphttp.CopyEnvelope'
+                "400":
+                    description: Bad Request
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "403":
+                    description: Forbidden
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "404":
+                    description: Not Found
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "409":
+                    description: Conflict
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+            security:
+                - SessionCookie: []
+            summary: Copy an application to another job
             tags:
                 - jobs
     /jobs/{id}/applications/{app_id}/email-attachments:
@@ -7985,6 +8302,89 @@ paths:
             summary: Mark an interview as held
             tags:
                 - jobs
+    /jobs/{id}/applications/{app_id}/job:
+        delete:
+            description: Asked of the job the application is in now. It goes back to the job, stage and status it had, its decision included; emails the move stopped stay stopped. Within 15 minutes of the move, by whoever made it or somebody with job.manage_any.
+            parameters:
+                - description: Job id
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Application id
+                  in: path
+                  name: app_id
+                  required: true
+                  type: string
+            produces:
+                - application/json
+            responses:
+                "204":
+                    description: No Content
+                "403":
+                    description: Forbidden
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "404":
+                    description: Not Found
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "409":
+                    description: Conflict
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+            security:
+                - SessionCookie: []
+            summary: Take back a move to another job
+            tags:
+                - jobs
+        post:
+            consumes:
+                - application/json
+            description: Into the other job's Applied stage, with its notes, emails, interviews, tags and timeline. The other job must be published or paused, and the caller must be able to decide on both. A disqualified candidate is reopened (its decision and reapply block go, a rejection email still waiting is stopped); a withdrawn, hired or flagged one, or one with an offer still out, is refused. `DELETE` on the same path, asked of the other job, takes the move back within 15 minutes.
+            parameters:
+                - description: Job id
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Application id
+                  in: path
+                  name: app_id
+                  required: true
+                  type: string
+                - description: The other job
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/internal_hiring_apphttp.JobRequest'
+            produces:
+                - application/json
+            responses:
+                "204":
+                    description: No Content
+                "400":
+                    description: Bad Request
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "403":
+                    description: Forbidden
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "404":
+                    description: Not Found
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "409":
+                    description: Conflict
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+            security:
+                - SessionCookie: []
+            summary: Move an application to another job
+            tags:
+                - jobs
     /jobs/{id}/applications/{app_id}/notes:
         get:
             description: 'Newest first. Internal: candidates never see them. Seen by people who can see the job.'
@@ -8166,7 +8566,7 @@ paths:
         post:
             consumes:
                 - application/json
-            description: Saves a draft, or sends it with `send`. The candidate must be in review. One live offer per application. The letter is filled in from placeholders when it is saved and is fixed once sent. The candidate gets an email with a single-use link that works until the offer expires; signing it hires the candidate.
+            description: Saves a draft, or sends it with `send`. A draft can be saved before it has a letter or a contract. The candidate must be in review. One live offer per application. The letter is filled in from placeholders when it is saved and is fixed once sent. The candidate gets an email with a single-use link that works until the offer expires; signing it hires the candidate.
             parameters:
                 - description: Job id
                   in: path
@@ -8213,6 +8613,44 @@ paths:
             tags:
                 - jobs
     /jobs/{id}/applications/{app_id}/offers/{offer_id}:
+        delete:
+            description: 'Only a draft: an offer that was sent is withdrawn, and kept.'
+            parameters:
+                - description: Job id
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Application id
+                  in: path
+                  name: app_id
+                  required: true
+                  type: string
+                - description: Offer id
+                  in: path
+                  name: offer_id
+                  required: true
+                  type: string
+            responses:
+                "204":
+                    description: No Content
+                "403":
+                    description: Forbidden
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "404":
+                    description: Not Found
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "409":
+                    description: Conflict
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+            security:
+                - SessionCookie: []
+            summary: Throw a draft offer away
+            tags:
+                - jobs
         patch:
             consumes:
                 - application/json
@@ -8430,6 +8868,42 @@ paths:
             security:
                 - SessionCookie: []
             summary: Withdraw an offer
+            tags:
+                - jobs
+    /jobs/{id}/applications/{app_id}/restore:
+        post:
+            description: Within 30 days of the delete, as it was. Needs job.manage_any, or to have deleted it. Refused when the candidate has applied to the job again since (409).
+            parameters:
+                - description: Job id
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Application id
+                  in: path
+                  name: app_id
+                  required: true
+                  type: string
+            produces:
+                - application/json
+            responses:
+                "204":
+                    description: No Content
+                "403":
+                    description: Forbidden
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "404":
+                    description: Not Found
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+                "409":
+                    description: Conflict
+                    schema:
+                        $ref: '#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope'
+            security:
+                - SessionCookie: []
+            summary: Restore a deleted application
             tags:
                 - jobs
     /jobs/{id}/applications/{app_id}/review:

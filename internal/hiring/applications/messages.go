@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/mail"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -153,10 +154,10 @@ var (
 	variableRe    = regexp.MustCompile(`\{\{\s*([a-zA-Z0-9_]*)\s*(?:\|([^{}]*))?\}\}`)
 )
 
-// checkPlaceholders returns the first unknown placeholder, or "".
-func checkPlaceholders(text string) string {
+// checkPlaceholders returns the first unknown placeholder, or "". more are allowed besides Placeholders.
+func checkPlaceholders(text string, more []string) string {
 	for _, m := range variableRe.FindAllStringSubmatch(text, -1) {
-		if !contains(Placeholders, m[1]) {
+		if !contains(Placeholders, m[1]) && !contains(more, m[1]) {
 			return "{{" + m[1] + "}}"
 		}
 	}
@@ -210,7 +211,7 @@ func Render(text string, vals map[string]string) string {
 	})
 }
 
-func cleanText(field, v string, max int) (string, error) {
+func cleanText(field, v string, max int, more ...string) (string, error) {
 	v = strings.ReplaceAll(strings.TrimSpace(v), "\r\n", "\n")
 	if v == "" {
 		return "", invalid(field, "this cannot be empty")
@@ -218,15 +219,15 @@ func cleanText(field, v string, max int) (string, error) {
 	if utf8.RuneCountInString(v) > max {
 		return "", invalid(field, fmt.Sprintf("keep this under %d characters", max+1))
 	}
-	if bad := checkPlaceholders(v); bad != "" {
-		return "", invalid(field, bad+" is not a placeholder; use "+strings.Join(Placeholders, ", "))
+	if bad := checkPlaceholders(v, more); bad != "" {
+		return "", invalid(field, bad+" is not a placeholder; use "+strings.Join(append(append([]string{}, Placeholders...), more...), ", "))
 	}
 	return v, nil
 }
 
-func cleanSubject(v string) (string, error) {
+func cleanSubject(v string, more ...string) (string, error) {
 	v = strings.Join(strings.Fields(v), " ") // one line
-	return cleanText("subject", v, MaxSubject)
+	return cleanText("subject", v, MaxSubject, more...)
 }
 
 func readers(c Caller) bool { return has(c, rbac.JobViewAll) || has(c, rbac.JobViewAssigned) }
@@ -382,8 +383,9 @@ type Preview struct {
 	Body    string `json:"body"`
 }
 
-// compose resolves the template, validates and renders the text for this candidate.
-func (s *Service) compose(ctx context.Context, c Caller, st *ChangeState, in MessageInput) (*Preview, string, error) {
+// compose resolves the template, validates and renders the text for this candidate. extra are placeholders only this
+// message has, with their values.
+func (s *Service) compose(ctx context.Context, c Caller, st *ChangeState, in MessageInput, extra map[string]string) (*Preview, string, error) {
 	m, err := s.messages()
 	if err != nil {
 		return nil, "", err
@@ -407,11 +409,16 @@ func (s *Service) compose(ctx context.Context, c Caller, st *ChangeState, in Mes
 			body = t.Body
 		}
 	}
-	sub, err := cleanSubject(subject)
+	more := make([]string, 0, len(extra))
+	for k := range extra {
+		more = append(more, k)
+	}
+	sort.Strings(more)
+	sub, err := cleanSubject(subject, more...)
 	if err != nil {
 		return nil, "", err
 	}
-	b, err := cleanText("body", body, MaxMessageBody)
+	b, err := cleanText("body", body, MaxMessageBody, more...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -422,6 +429,9 @@ func (s *Service) compose(ctx context.Context, c Caller, st *ChangeState, in Mes
 		}
 	}
 	vals := s.placeholderValues(st, sender)
+	for k, v := range extra {
+		vals[k] = v
+	}
 	sub, missing := fill(sub, vals)
 	if missing != "" {
 		return nil, "", invalid("subject", noValue(missing))
@@ -492,7 +502,7 @@ func (s *Service) PreviewMessage(ctx context.Context, c Caller, jobID, appID str
 	if err != nil {
 		return nil, err
 	}
-	p, _, err := s.compose(ctx, c, st, in)
+	p, _, err := s.compose(ctx, c, st, in, nil)
 	return p, err
 }
 
@@ -503,7 +513,7 @@ func (s *Service) SendMessage(ctx context.Context, c Caller, jobID, appID string
 	if err != nil {
 		return nil, err
 	}
-	p, reply, err := s.compose(ctx, c, st, in)
+	p, reply, err := s.compose(ctx, c, st, in, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -565,7 +575,7 @@ func (s *Service) decisionMessage(ctx context.Context, c Caller, st *ChangeState
 	if err != nil {
 		return nil, err
 	}
-	p, reply, err := s.compose(ctx, c, st, *in)
+	p, reply, err := s.compose(ctx, c, st, *in, nil)
 	if err != nil {
 		return nil, err
 	}

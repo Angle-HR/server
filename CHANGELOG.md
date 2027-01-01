@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Offers as contracts, step 1: drafts and sending (migration `000034`). An offer draft can be saved without words and keeps `details` (the terms), `document` (the contract's words and the fields on them) and `collaborator_ids`; `DELETE /jobs/{id}/applications/{app_id}/offers/{offer_id}` throws a draft away. `send` takes `email`, the message that carries the link, and offers show `sent_to`. The signed hash covers the details and the contract. Offer templates gain `visibility` (`me` or `everyone`), their owner, `uses` and `last_used_at`. An offer with a placeholder nobody filled in is not sent.
 - Edit, move, copy and delete candidates (migration `000033`, feature `candidate_changes`). Under `/jobs/{id}/applications/{app_id}`:
   - `PATCH` puts right the name, email and phone (E.164), in the application and its answers. Writes `candidate_edited` to the timeline with old and new values, and the fields to the audit log. Returns the application.
   - `POST /job` `{job_id}` moves it to another published or paused job, into Applied, with its notes, emails, interviews, offers and timeline. A disqualified candidate is reopened. Withdrawn, hired, flagged ones and ones with an offer out are refused. `DELETE /job`, asked of the new job, takes it back within 15 minutes, decision and reapply block included.

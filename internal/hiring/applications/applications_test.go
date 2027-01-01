@@ -118,6 +118,8 @@ func (f *fakeFiles) PresignGet(_ context.Context, key string, o blob.GetOptions)
 }
 
 func caller(user string, perms ...rbac.Permission) Caller {
+	// What a caller may do with the candidates of a job follows the job permissions a test names.
+	perms = append([]rbac.Permission{rbac.ApplicationView, rbac.ApplicationStageChange}, perms...)
 	return Caller{UserID: user, OrgID: tenant, Perms: rbac.NewSet(perms...)}
 }
 

@@ -171,6 +171,32 @@ func (r *Regional) FrozenQuestions(ctx context.Context, tenantID, formID string,
 	return out, err
 }
 
+// JobDeclarations implements appjobs.RegionalJobs.
+func (r *Regional) JobDeclarations(ctx context.Context, tenantID, jobID string) ([]formschema.Declaration, error) {
+	out := []formschema.Declaration{}
+	err := r.store.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var one int
+		err := tx.QueryRow(ctx, `SELECT 1 FROM hiring.job_postings WHERE id = $1::uuid AND tenant_id = $2::uuid AND deleted_at IS NULL`,
+			jobID, tenantID).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apperror.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("jobsource: job of declarations: %w", err)
+		}
+		got, err := hiringstore.LoadDeclarations(ctx, tx, jobID)
+		if err != nil {
+			return err
+		}
+		out = append(out, got...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 const applyMarketsSQL = `
 SELECT DISTINCT market_code FROM hiring.job_markets WHERE job_id = $1::uuid ORDER BY market_code`
 

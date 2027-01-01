@@ -230,7 +230,7 @@ func cleanSubject(v string, more ...string) (string, error) {
 	return cleanText("subject", v, MaxSubject, more...)
 }
 
-func readers(c Caller) bool { return has(c, rbac.JobViewAll) || has(c, rbac.JobViewAssigned) }
+func readers(c Caller) bool { return seesCandidates(c) }
 
 // Templates lists the company's email templates.
 func (s *Service) Templates(ctx context.Context, c Caller) ([]Template, error) {

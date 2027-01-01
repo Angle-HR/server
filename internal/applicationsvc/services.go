@@ -55,12 +55,13 @@ func NewServices(d ServicesDeps) *Services {
 		}
 		return p, nil
 	}
+	keys := newKeyring(d.Log)
 	apps := &apply.Service{
 		Jobs:      d.Jobs,
 		Directory: applyDirectory{pool: pool},
 		Limiter:   redislimit.New(d.Redis),
 		Logger:    d.Log,
-		Sealer:    newKeyring(d.Log),
+		Sealer:    keys,
 		NoticeURL: noticeURL(config.NormalizePublicAPIURL(d.Config.PublicAPIURL)),
 	}
 	if hasher.Enabled() {
@@ -100,6 +101,8 @@ func NewServices(d ServicesDeps) *Services {
 			Schedule:   store,
 			Candidates: store,
 			People:     store,
+			Special:    store,
+			Opener:     keys,
 			Contracts:  store,
 			Attach:     store,
 			DocWriter:  offerdoc.Write,

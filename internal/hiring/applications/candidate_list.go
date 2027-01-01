@@ -10,7 +10,6 @@ import (
 
 	"github.com/Angle-HR/server/pkg/apperror"
 	"github.com/Angle-HR/server/pkg/formschema"
-	"github.com/Angle-HR/server/pkg/rbac"
 )
 
 // ErrNoCandidates: the service has no store for the company's candidates.
@@ -236,7 +235,7 @@ func (s *Service) ListCandidates(ctx context.Context, c Caller, q CandidateQuery
 	if s.People == nil {
 		return nil, ErrNoCandidates
 	}
-	if !has(c, rbac.JobViewAll) && !has(c, rbac.JobViewAssigned) {
+	if !seesCandidates(c) {
 		return nil, forbidden("you cannot view candidates")
 	}
 	sq, err := candidateStoreQuery(q)

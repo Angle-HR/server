@@ -230,6 +230,7 @@ func relocate(ctx context.Context, tx pgx.Tx, tenantID, appID, fromJob, toJob st
 // ChangeJob implements applications.CandidateStore. A disqualified candidate is reopened in the other job, as a stage
 // move out of Disqualified would: the decision goes, the reapply block is lifted and a rejection email still waiting is
 // stopped. What they had is kept for Undo.
+// Special category answers the new job does not declare are erased, and Undo does not bring them back.
 func (s *Store) ChangeJob(ctx context.Context, tenantID string, in applications.JobChange) error {
 	return s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		var (
@@ -275,6 +276,9 @@ func (s *Store) ChangeJob(ctx context.Context, tenantID string, in applications.
 			}
 		}
 		if err = relocate(ctx, tx, tenantID, in.AppID, in.FromJobID, in.ToJobID, now); err != nil {
+			return err
+		}
+		if err = eraseUndeclaredSpecial(ctx, tx, tenantID, in); err != nil {
 			return err
 		}
 		if was.status == applications.StatusRejected {

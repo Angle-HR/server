@@ -281,8 +281,8 @@ func (s *RPC) ListOpenJobs(ctx context.Context, req *hiringv1.ListOpenJobsReques
 	return out, nil
 }
 
-// CheckJobAccess says whether the caller may see a job's applications (job.view.all, or job.view.assigned and
-// the job's creator or a team member) and may change their statuses (also job.manage.any, the creator, a hiring
+// CheckJobAccess says whether the caller may see a job's applications (application.view, and job.view.all, or job.view.assigned and
+// the job's creator or a team member) and may change their statuses (also application.stage.change, and job.manage.any, the creator, a hiring
 // manager or a recruiter), the same rules the applications service applies.
 func (s *RPC) CheckJobAccess(ctx context.Context, req *hiringv1.CheckJobAccessRequest) (*hiringv1.CheckJobAccessResponse, error) {
 	c, reg, err := caller(ctx)
@@ -302,8 +302,9 @@ func (s *RPC) CheckJobAccess(ctx context.Context, req *hiringv1.CheckJobAccessRe
 	if err != nil {
 		return nil, grpcError(err)
 	}
-	see := c.Perms.Has(rbac.JobViewAll) || (c.Perms.Has(rbac.JobViewAssigned) && (createdBy == c.UserID || role != ""))
-	manage := see && (c.Perms.Has(rbac.JobManageAny) || createdBy == c.UserID || role == "hiring_manager" || role == "recruiter")
+	see := c.Perms.Has(rbac.ApplicationView) &&
+		(c.Perms.Has(rbac.JobViewAll) || (c.Perms.Has(rbac.JobViewAssigned) && (createdBy == c.UserID || role != "")))
+	manage := see && c.Perms.Has(rbac.ApplicationStageChange) && (c.Perms.Has(rbac.JobManageAny) || createdBy == c.UserID || role == "hiring_manager" || role == "recruiter")
 	return &hiringv1.CheckJobAccessResponse{Allowed: see, CanManage: manage}, nil
 }
 

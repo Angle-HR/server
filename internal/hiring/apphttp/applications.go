@@ -54,6 +54,7 @@ func (h *Handler) RegisterJobRoutes(r chi.Router) {
 	h.registerInterviewJobRoutes(r)
 	h.registerOfferJobRoutes(r)
 	h.registerCandidateJobRoutes(r)
+	h.registerSpecialJobRoutes(r)
 }
 
 // RegisterSettingsRoutes mounts the company-level candidate settings. r is the router of /hiring.
@@ -167,6 +168,8 @@ func applicationsError(err error) error {
 		reason, msg = "job_not_open", "that job is not open"
 	case errors.Is(err, applications.ErrNotDeleted):
 		return apperror.New(apperror.CodeNotFound, "there is no deleted candidate to restore")
+	case errors.Is(err, applications.ErrNoSpecial):
+		return apperror.New(apperror.CodeServiceUnavailable, "sensitive answers cannot be read yet")
 	case errors.Is(err, applications.ErrNoPipeline):
 		return apperror.New(apperror.CodeServiceUnavailable, "the pipeline is not available")
 	case errors.Is(err, apperror.ErrNotFound):

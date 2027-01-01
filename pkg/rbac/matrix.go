@@ -46,6 +46,9 @@ var DefaultMatrix = map[Role][]Permission{
 		"account.ownership.transfer",
 		"account.agreements.accept",
 		"org.profile.edit",
+		"form.vetting.view_outcome",
+		"application.view",
+		"application.stage.change",
 	},
 	RoleHR1: {
 		"job.create",
@@ -84,6 +87,10 @@ var DefaultMatrix = map[Role][]Permission{
 		"member.role.assign",
 		"member.remove",
 		"org.profile.edit",
+		"form.vetting.view_outcome",
+		"form.adjustments.view_operational_any",
+		"application.view",
+		"application.stage.change",
 	},
 	RoleHR2: {
 		"job.create",
@@ -104,6 +111,8 @@ var DefaultMatrix = map[Role][]Permission{
 		"job.share.referral",
 		"job.status.change",
 		"job.collaborator.add_limited",
+		"application.view",
+		"application.stage.change",
 	},
 	RoleLineManager: {
 		"job.requisition.raise",
@@ -113,6 +122,8 @@ var DefaultMatrix = map[Role][]Permission{
 		"form.adjustments.view_operational",
 		"job.access.view_list",
 		"job.share.referral",
+		"application.view",
+		"application.stage.change",
 	},
 	RolePayroll: {
 		"job.view.published_internal",
@@ -146,5 +157,28 @@ var DefaultMatrix = map[Role][]Permission{
 		"job.retention.set",
 		"job.residency.region.set",
 		"account.agreements.accept",
+		"form.vetting.view_outcome",
+		"form.vetting.view_report",
+		"form.adjustments.view_operational_any",
+		"application.view",
+		"application.stage.change",
+	},
+	RoleCoReviewer: {
+		"job.view.assigned",
+		"form.adjustments.view_operational",
+		"application.view",
+	},
+	// No form.adjustments.view_operational: a DPO reads adjustment needs as a case, through view_health. And no
+	// application.view, until candidates can be opened as a case.
+	RoleDPO: {
+		"job.view.all",
+		"job.view.assigned",
+		"job.view.published_internal",
+		"job.access.view_list",
+		"job.audit.view",
+		"form.edi.view_aggregate",
+		"form.adjustments.view_health",
+		"form.vetting.view_outcome",
+		"form.vetting.view_report",
 	},
 }

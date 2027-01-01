@@ -33,7 +33,7 @@ func RequestLogger(log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
-			// Bodies of the auth and onboarding paths are never logged, at any level.
+			// Bodies of the sensitive paths are never logged, at any level.
 			logBodies := log.Enabled(r.Context(), slog.LevelDebug) && !SensitivePath(r.URL.Path)
 
 			var reqBuf limitedBuffer
@@ -136,11 +136,11 @@ func isLoggableContentType(ct string) bool {
 
 const redacted = "[redacted]"
 
-// sensitivePathMarkers are path fragments of routes whose bodies carry credentials, one-time codes or personal
-// onboarding data. Bodies of these routes are never logged.
+// sensitivePathMarkers are path fragments of routes whose bodies carry credentials, one-time codes, personal
+// onboarding data or opened special category answers. Bodies of these routes are never logged.
 var sensitivePathMarkers = []string{
 	"/auth", "/onboarding", "/totp", "/login", "/signup", "/password", "/invite", "/verify", "/session", "/token",
-	"/oauth", "/mfa", "/otp",
+	"/oauth", "/mfa", "/otp", "/special-answers", "/adjustments",
 }
 
 // SensitivePath reports whether path belongs to an auth or onboarding route (bodies must not be logged).

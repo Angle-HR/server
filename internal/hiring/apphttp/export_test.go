@@ -17,7 +17,7 @@ type exporter struct{ stubDirectory }
 
 func (exporter) ResolveCaller(_ context.Context, userID string, _ region.Region) (applications.Caller, error) {
 	return applications.Caller{UserID: userID, OrgID: "11111111-1111-4111-8111-111111111111",
-		Perms: rbac.NewSet(rbac.JobViewAll, rbac.JobExport)}, nil
+		Perms: rbac.NewSet(rbac.ApplicationView, rbac.ApplicationStageChange, rbac.JobViewAll, rbac.JobExport)}, nil
 }
 
 func (s *stubAppStore) Export(context.Context, string, applications.ExportInput) ([]applications.ExportRow, error) {

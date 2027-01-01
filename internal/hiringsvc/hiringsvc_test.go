@@ -161,7 +161,7 @@ func TestCheckJobAccess(t *testing.T) {
 	}
 	for _, tc := range cases {
 		r := &RPC{Access: tc.tm}
-		got, err := r.CheckJobAccess(callCtx(tc.perms...), &hiringv1.CheckJobAccessRequest{JobId: job})
+		got, err := r.CheckJobAccess(callCtx(append(tc.perms, rbac.ApplicationView, rbac.ApplicationStageChange)...), &hiringv1.CheckJobAccessRequest{JobId: job})
 		if err != nil || got.Allowed != tc.allowed || got.CanManage != tc.mgmt {
 			t.Errorf("%s: %+v %v", tc.name, got, err)
 		}
@@ -256,5 +256,16 @@ func TestOrgWiringSwitches(t *testing.T) {
 	_, err = w.Readiness.PublishReadiness(context.Background(), co, "v")
 	if err == nil {
 		t.Fatal("unreachable org must be an error")
+	}
+}
+
+// Seeing a job is not seeing its candidates, and being its recruiter is not deciding.
+func TestCheckJobAccessOfNewRoles(t *testing.T) {
+	r := &RPC{Access: team{createdBy: "other", role: "recruiter"}}
+	for role, want := range map[rbac.Role][2]bool{rbac.RoleDPO: {false, false}, rbac.RoleCoReviewer: {true, false}, rbac.RoleLineManager: {true, true}} {
+		got, err := r.CheckJobAccess(callCtx(rbac.DefaultMatrix[role]...), &hiringv1.CheckJobAccessRequest{JobId: "cccccccc-0000-4000-8000-000000000001"})
+		if err != nil || got.Allowed != want[0] || got.CanManage != want[1] {
+			t.Errorf("%s: %+v %v", role, got, err)
+		}
 	}
 }

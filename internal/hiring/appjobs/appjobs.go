@@ -56,6 +56,8 @@ type RegionalJobs interface {
 	JobSummary(ctx context.Context, tenantID, jobID string) (*JobSummary, error)
 	// FrozenQuestions returns the questions of one frozen form version.
 	FrozenQuestions(ctx context.Context, tenantID, formID string, version int) ([]formschema.FormQuestion, error)
+	// JobDeclarations returns the special categories a job declares, with the legal condition and purpose of each.
+	JobDeclarations(ctx context.Context, tenantID, jobID string) ([]formschema.Declaration, error)
 	// ClosedJobs lists the company's closed or expired jobs with the date their applications' retention clock
 	// ends: the close date (or closing date plus a day, or now) plus the job's retention months.
 	ClosedJobs(ctx context.Context, tenantID string, now time.Time) ([]ClosedJob, error)

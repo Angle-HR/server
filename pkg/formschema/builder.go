@@ -115,6 +115,7 @@ func Build(in []FormQuestion, decls []Declaration, pol Policy) ([]FormQuestion, 
 		q.Description = strings.TrimSpace(q.Description)
 		q.HelperText = strings.TrimSpace(q.HelperText)
 		q.Position = i
+		fixAdjustments(&q)
 		q.Locked = lockedFields[q.SystemKey]
 		if len(strings.TrimSpace(string(q.Config))) == 0 || string(q.Config) == "null" {
 			q.Config = json.RawMessage(`{}`)
@@ -137,6 +138,7 @@ func Build(in []FormQuestion, decls []Declaration, pol Policy) ([]FormQuestion, 
 	}
 	errs = append(errs, dedupe(ValidateForm(base, declared))...)
 	errs = append(errs, duplicateSystemKeys(out)...)
+	errs = append(errs, checkAdjustments(out)...)
 	return out, cleanDecls, dedupeErrors(errs)
 }
 

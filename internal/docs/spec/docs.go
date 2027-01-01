@@ -5164,6 +5164,58 @@ const docTemplate = `{
                 }
             }
         },
+        "/jobs/{id}/applications/special-answers/summary": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "How many candidates chose each option of the job's race and religion questions. A group under ` + "`" + `min_group` + "`" + ` is hidden and has no count; when only one would be, the next smallest is hidden too. Written answers are left out. Needs form.edi.view_aggregate (Founder, Legal and DPO). Every call is recorded in the job's audit log. 503 when the region has no key to open the answers.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Race and religion totals of a job",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_hiring_apphttp.SpecialSummaryEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
         "/jobs/{id}/applications/{app_id}": {
             "get": {
                 "security": [
@@ -5398,6 +5450,65 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/jobs/{id}/applications/{app_id}/adjustments": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "The answer to the form's adjustments question, for the people hiring. Never another health answer. Needs form.adjustments.view_operational and being on the job (its creator or its team); with form.adjustments.view_operational_any (HR 1 and Legal), any job. A DPO reads it with the other health answers, giving a reason. ` + "`" + `needs` + "`" + ` is empty when the candidate asked for nothing. Every call is recorded in the job's audit log. 503 when the region has no key to open answers.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "What adjustments a candidate needs",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Application id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_hiring_apphttp.AdjustmentsEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
                         }
@@ -7526,6 +7637,83 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/jobs/{id}/applications/{app_id}/special-answers": {
+            "post": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "Health and criminal records answers, which the application itself never shows. For Legal and the DPO: form.adjustments.view_health for health, form.vetting.view_report for criminal records. Race and religion answers are never returned for a named candidate, only as totals. Every call is recorded in the job's audit log with the reason and the categories, also when the candidate answered nothing. 503 when the region has no key to open them.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Open a candidate's special category answers",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Application id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Why the answers are needed",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_hiring_apphttp.SpecialAnswersRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_hiring_apphttp.SpecialAnswersEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
                         }
@@ -11292,6 +11480,15 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Angle-HR_server_internal_hiring_applications.Adjustments": {
+            "type": "object",
+            "properties": {
+                "needs": {
+                    "description": "Needs is empty when they asked for nothing, or were not asked.",
+                    "type": "string"
+                }
+            }
+        },
         "github_com_Angle-HR_server_internal_hiring_applications.Answer": {
             "type": "object",
             "properties": {
@@ -12417,6 +12614,113 @@ const docTemplate = `{
                 "status": {
                     "description": "open or done",
                     "type": "string"
+                }
+            }
+        },
+        "github_com_Angle-HR_server_internal_hiring_applications.SpecialAnswer": {
+            "type": "object",
+            "properties": {
+                "answer": {
+                    "description": "Answer is what the candidate sent: text, an option id or a list of option ids, by the question's type.",
+                    "type": "object"
+                },
+                "category": {
+                    "type": "string"
+                },
+                "choices": {
+                    "description": "Choices are the labels of the chosen options, for a choice question.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "label": {
+                    "type": "string"
+                },
+                "legal_condition": {
+                    "type": "string"
+                },
+                "purpose": {
+                    "type": "string"
+                },
+                "question_id": {
+                    "type": "string"
+                },
+                "retention_until": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Angle-HR_server_internal_hiring_applications.SpecialAnswers": {
+            "type": "object",
+            "properties": {
+                "answers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.SpecialAnswer"
+                    }
+                },
+                "categories": {
+                    "description": "Categories are the ones the caller may read, answered or not.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "github_com_Angle-HR_server_internal_hiring_applications.SpecialGroup": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "hidden": {
+                    "type": "boolean"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "option_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Angle-HR_server_internal_hiring_applications.SpecialQuestion": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string"
+                },
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.SpecialGroup"
+                    }
+                },
+                "label": {
+                    "type": "string"
+                },
+                "question_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Angle-HR_server_internal_hiring_applications.SpecialSummary": {
+            "type": "object",
+            "properties": {
+                "min_group": {
+                    "description": "MinGroup is the smallest group shown: a hidden one is smaller, or is hidden so a smaller one cannot be worked out.",
+                    "type": "integer"
+                },
+                "questions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.SpecialQuestion"
+                    }
                 }
             }
         },
@@ -14107,6 +14411,14 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_hiring_apphttp.AdjustmentsEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.Adjustments"
+                }
+            }
+        },
         "internal_hiring_apphttp.ApplicantSettingsEnvelope": {
             "type": "object",
             "properties": {
@@ -14898,6 +15210,38 @@ const docTemplate = `{
                 "full_name": {
                     "description": "FullName is typed by the candidate: it is their signature.",
                     "type": "string"
+                }
+            }
+        },
+        "internal_hiring_apphttp.SpecialAnswersEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.SpecialAnswers"
+                }
+            }
+        },
+        "internal_hiring_apphttp.SpecialAnswersRequest": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "description": "Reason is required and is kept in the audit log.",
+                    "type": "string",
+                    "enum": [
+                        "arrange_adjustments",
+                        "candidate_request",
+                        "complaint_or_claim",
+                        "legal_duty",
+                        "compliance_review"
+                    ]
+                }
+            }
+        },
+        "internal_hiring_apphttp.SpecialSummaryEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.SpecialSummary"
                 }
             }
         },

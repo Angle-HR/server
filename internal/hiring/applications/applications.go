@@ -345,6 +345,9 @@ type Service struct {
 	Scanner   uploads.Scanner
 	Docs      OfferDocs
 	DocWriter DocWriter
+	// Special keeps the sealed special category answers and Opener decrypts them. Either nil turns those routes off.
+	Special SpecialStore
+	Opener  Opener
 	// Names resolves actor names in the timeline. Optional.
 	Names UserNames
 	// Jobs is what the application side knows about jobs: access to a job and what a status email says about it.
@@ -374,19 +377,30 @@ func invalid(path, msg string) error {
 func has(c Caller, p rbac.Permission) bool { return c.Perms.Has(p) }
 
 // canSee follows the job: everyone with job.view.all, and with job.view.assigned the creator and the team.
-func canSee(c Caller, a *JobAccess) bool {
+// canSee: the candidates of a job the caller sees, for who may see candidates at all.
+func canSee(c Caller, a *JobAccess) bool { return has(c, rbac.ApplicationView) && canSeeJob(c, a) }
+
+// onJob: whoever created the job or was added to its team.
+func onJob(c Caller, a *JobAccess) bool { return a.CreatedBy == c.UserID || a.MemberRole != "" }
+
+// seesCandidates: somebody who may see candidates of some job.
+func seesCandidates(c Caller) bool {
+	return has(c, rbac.ApplicationView) && (has(c, rbac.JobViewAll) || has(c, rbac.JobViewAssigned))
+}
+
+func canSeeJob(c Caller, a *JobAccess) bool {
 	if has(c, rbac.JobViewAll) {
 		return true
 	}
 	if !has(c, rbac.JobViewAssigned) {
 		return false
 	}
-	return a.CreatedBy == c.UserID || a.MemberRole != ""
+	return onJob(c, a)
 }
 
 // canDecide: whoever manages any job, the job's creator, and its hiring managers and recruiters.
 func canDecide(c Caller, a *JobAccess) bool {
-	if !canSee(c, a) {
+	if !canSee(c, a) || !has(c, rbac.ApplicationStageChange) {
 		return false
 	}
 	return has(c, rbac.JobManageAny) || a.CreatedBy == c.UserID ||
@@ -396,6 +410,18 @@ func canDecide(c Caller, a *JobAccess) bool {
 // access loads the job and refuses with ErrNotFound when the caller may not see it, so the existence of a job is
 // not revealed.
 func (s *Service) access(ctx context.Context, c Caller, jobID string) (*JobAccess, error) {
+	a, err := s.jobAccess(ctx, c, jobID)
+	if err != nil {
+		return nil, err
+	}
+	if !canSee(c, a) {
+		return nil, ErrNotFound
+	}
+	return a, nil
+}
+
+// jobAccess is access for what does not take seeing candidates: each use checks a permission of its own.
+func (s *Service) jobAccess(ctx context.Context, c Caller, jobID string) (*JobAccess, error) {
 	if !formschema.IsUUID(jobID) {
 		return nil, ErrNotFound
 	}
@@ -403,7 +429,7 @@ func (s *Service) access(ctx context.Context, c Caller, jobID string) (*JobAcces
 	if err != nil {
 		return nil, err
 	}
-	if !canSee(c, a) {
+	if !canSeeJob(c, a) {
 		return nil, ErrNotFound
 	}
 	return a, nil

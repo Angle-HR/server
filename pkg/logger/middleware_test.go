@@ -266,3 +266,23 @@ func TestSensitivePath(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestLoggerNeverLogsSpecialAnswers(t *testing.T) {
+	t.Parallel()
+
+	for _, path := range []string{"/jobs/1/applications/2/special-answers", "/api/v1/jobs/1/applications/special-answers/summary", "/jobs/1/applications/2/adjustments"} {
+		var buf bytes.Buffer
+		log := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		h := RequestLogger(log)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"answers":[{"answer":"marker-answer"}]}}`))
+		}))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(`{"reason":"marker-reason"}`))
+		req.Header.Set("Content-Type", "application/json")
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if s := buf.String(); !strings.Contains(s, "http request") || strings.Contains(s, "marker") {
+			t.Errorf("%s: %s", path, s)
+		}
+	}
+}

@@ -82,6 +82,37 @@ func (r *Regional) JobAccess(ctx context.Context, tenantID, jobID, userID string
 	return &a, nil
 }
 
+const jobsAccessSQL = `
+SELECT j.id::text, 'JB-' || j.job_number::text, COALESCE(j.title, ''), j.status, j.created_by::text,
+       COALESCE(m.role, ''), j.retention_months::int
+FROM hiring.job_postings j
+LEFT JOIN hiring.job_members m ON m.job_id = j.id AND m.user_id = $3::uuid
+WHERE j.id = ANY($1::uuid[]) AND j.tenant_id = $2::uuid AND j.deleted_at IS NULL`
+
+// JobsAccess implements appjobs.RegionalJobs.
+func (r *Regional) JobsAccess(ctx context.Context, tenantID string, jobIDs []string, userID string) (map[string]appjobs.JobAccess, error) {
+	out := make(map[string]appjobs.JobAccess, len(jobIDs))
+	err := r.store.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, jobsAccessSQL, jobIDs, tenantID, userID)
+		if err != nil {
+			return fmt.Errorf("jobsource: jobs access: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a appjobs.JobAccess
+			if err = rows.Scan(&a.JobID, &a.Code, &a.Title, &a.Status, &a.CreatedBy, &a.MemberRole, &a.RetentionMonths); err != nil {
+				return fmt.Errorf("jobsource: scan jobs access: %w", err)
+			}
+			out[a.JobID] = a
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // The job and its company, for status emails. A deleted job is not found, as in the old join.
 const jobSummarySQL = `
 SELECT 'JB-' || j.job_number::text, COALESCE(j.title, ''), o.legal_name, COALESCE(j.public_id, ''), j.retention_months::int

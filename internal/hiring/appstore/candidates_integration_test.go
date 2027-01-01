@@ -239,6 +239,15 @@ func TestCandidatesIntegration(t *testing.T) {
 	must(err)
 	must(st.TrashApplication(ctx, co, applications.TrashChange{JobID: job1, AppID: gone1, ActorID: owner, Now: now}))
 	must(st.DeleteStage(ctx, co, job1, custom, owner))
+	// Nor does the list of candidates across jobs show them.
+	page, err := st.ListCandidates(ctx, co, applications.CandidateStoreQuery{VisibleJobs: []string{job1, job2}, Tab: applications.TabAll,
+		Sort: applications.SortNewest, ActorID: owner, Limit: 50})
+	must(err)
+	for _, it := range page.Items {
+		if it.ApplicationID == gone1 {
+			t.Errorf("a deleted candidate is listed across jobs")
+		}
+	}
 	scan(`SELECT stage_id::text FROM hiring.applications WHERE id = $1::uuid`, []any{gone1}, &stage)
 	if stage != k1["applied"] {
 		t.Errorf("deleted application's stage: %s", stage)

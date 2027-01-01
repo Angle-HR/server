@@ -99,6 +99,7 @@ func NewServices(d ServicesDeps) *Services {
 			Mail:       store,
 			Schedule:   store,
 			Candidates: store,
+			People:     store,
 			Contracts:  store,
 			Attach:     store,
 			DocWriter:  offerdoc.Write,

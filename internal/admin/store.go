@@ -139,6 +139,19 @@ func NewInviteToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
+// SetPassword replaces the password of an active admin who already has one. It reports false when there is no such
+// account: deactivated admins and pending invites cannot get a password this way.
+func (s *Store) SetPassword(ctx context.Context, id uuid.UUID, passwordHash string) (bool, error) {
+	tag, err := s.DB.Exec(ctx, `
+		UPDATE admin.users SET password_hash = $2, updated_at = now()
+		WHERE id = $1 AND is_active AND password_hash IS NOT NULL
+	`, id, passwordHash)
+	if err != nil {
+		return false, fmt.Errorf("set admin password: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // CountUsers returns the number of admin users.
 func (s *Store) CountUsers(ctx context.Context) (int, error) {
 	var n int

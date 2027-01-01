@@ -268,6 +268,14 @@ func TestModelEqualsJobsource(t *testing.T) {
 		gt, gco, eb := got.NoticeRecipient(ctx, org)
 		same("NoticeRecipient", []string{wt, wco}, []string{gt, gco}, ea, eb)
 	}
+	for _, u := range []string{userA, userB} {
+		wm, ea := want.JobsAccess(ctx, orgA, labelIDs, u)
+		gm, eb := got.JobsAccess(ctx, orgA, labelIDs, u)
+		same("JobsAccess", wm, gm, ea, eb)
+		if len(wm) == 0 {
+			t.Error("JobsAccess found no jobs")
+		}
+	}
 	wacc, ea := want.JobAccess(ctx, orgA, ids["A-OPEN"], userA)
 	gacc, eb := got.JobAccess(ctx, orgA, ids["A-OPEN"], userA)
 	same("JobAccess", wacc, gacc, ea, eb)

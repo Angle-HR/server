@@ -37,6 +37,9 @@ func DefaultAdminClasses() map[string]bff.ClassConfig {
 		"ADMIN_LOGIN_TOTP":     {IP: bff.Rule{Max: 10, Window: 5 * m}},
 		"ADMIN_ACCEPT_INVITE":  {IP: bff.Rule{Max: 10, Window: 15 * m}},
 		"ADMIN_INVITE_PREVIEW": {IP: bff.Rule{Max: 30, Window: 15 * m}},
+		// Forgot-password sends an email, so it is limited per address too.
+		"ADMIN_FORGOT_PASSWORD": {IP: bff.Rule{Max: 5, Window: 15 * m}, Email: bff.Rule{Max: 3, Window: 15 * m}},
+		"ADMIN_RESET_PASSWORD":  {IP: bff.Rule{Max: 10, Window: 15 * m}},
 	}
 }
 

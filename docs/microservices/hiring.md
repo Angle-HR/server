@@ -29,7 +29,7 @@ browser ─> web-bff ──(hiring paths)────────> cmd/hiring �
 | `ORG_GRPC_ADDR`, `ORG_GRPC_TIMEOUT` | hiring | org address (required when any switch is grpc), per call bound (default 3s) |
 
 Routes the BFF sends to hiring (`internal/bff/routes.go`, `HiringPath`, disjoint from `ApplicationsPath`):
-`/jobs`, `/jobs/**` except `/jobs/{id}/applications**`; `/hiring/**` except `/hiring/applicant-settings`;
+`/jobs`, `/jobs/**` except `/jobs/{id}/applications**`; `/hiring/**` except `/hiring/applicant-settings` and `/hiring/candidates`;
 `/organization/{agreements,privacy-contact,dpia}`; `/public/jobs/sitemap.xml`, `/public/jobs/{public_id}`;
 `/j/{public_id}`, `/j/{public_id}/privacy` (pages, no API prefix). Everything else stays on the monolith.
 

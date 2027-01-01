@@ -45,6 +45,7 @@ func (h *Handler) RegisterJobRoutes(r chi.Router) {
 	r.Get("/applications", h.listApplications)
 	r.Post("/applications/export", h.exportApplications)
 	r.Get("/applications/{app_id}", h.getApplication)
+	r.Get("/applications/{app_id}/others", h.otherApplications)
 	r.Post("/applications/{app_id}/status", h.setApplicationStatus)
 	r.Post("/applications/{app_id}/review", h.reviewApplication)
 	r.Get("/applications/{app_id}/files/{file_id}", h.applicationFile)
@@ -59,6 +60,7 @@ func (h *Handler) RegisterJobRoutes(r chi.Router) {
 func (h *Handler) RegisterSettingsRoutes(r chi.Router) {
 	r.Get("/applicant-settings", h.getApplicantSettings)
 	r.Put("/applicant-settings", h.putApplicantSettings)
+	r.Get("/candidates", h.listCandidates)
 	h.registerPipelineCompanyRoutes(r)
 	h.registerEmailCompanyRoutes(r)
 	h.registerInterviewCompanyRoutes(r)

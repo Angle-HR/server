@@ -34,7 +34,7 @@ func (s *Store) JobsWithApplications(ctx context.Context, tenantID string) ([]st
 // person it belongs to and its group: active, hired or closed (rejected or withdrawn). An open application without a stage is in Applied; a withdrawn one never has a stage.
 const candidatesCTE = `
 WITH visible AS (
-    SELECT a.id, a.job_id, a.candidate_name, a.candidate_email, a.source, a.submitted_at,
+    SELECT a.id, a.job_id, a.candidate_name, a.candidate_email, a.candidate_country, a.source, a.submitted_at,
            lower(a.candidate_email) AS person,
            CASE WHEN a.status = 'hired' THEN 'hired' WHEN a.status IN ('rejected', 'withdrawn') THEN 'closed' ELSE 'active' END AS grp,
            CASE a.status WHEN 'withdrawn' THEN 'Withdrawn' WHEN 'hired' THEN 'Hired' WHEN 'rejected' THEN 'Disqualified'
@@ -60,7 +60,8 @@ const candidatesMatch = `
   AND ($8::timestamptz IS NULL OR v.submitted_at >= $8::timestamptz)`
 
 // shown picks the application of each person's row: the newest match, and in All an active one before a hired one
-// before any other. In the Active and Hired tabs only applications of that group can be shown. The person's tab and
+// before any other. In the Active and Hired tabs only applications of that group can be shown, and in Interview only
+// those in an interview stage, which are always open (a closed one has its own stage kind). The person's tab and
 // number of applications are window functions: joining them back made a search slow, as its size cannot be estimated.
 var listCandidatesSQL = candidatesCTE + `, placed AS (
     SELECT *, count(*) OVER person_window - 1 AS others, ` + fmt.Sprintf(candidateTab, "OVER person_window") + ` AS tab
@@ -68,12 +69,13 @@ var listCandidatesSQL = candidatesCTE + `, placed AS (
 ), shown AS (
     SELECT DISTINCT ON (v.person) v.*
     FROM placed v
-    WHERE ($9::text = 'all' OR v.tab = $9::text)
+    WHERE ($9::text IN ('all', 'interview') OR v.tab = $9::text)
+      AND ($9::text <> 'interview' OR v.stage_kind = 'interview')
       AND ($9::text NOT IN ('active', 'hired') OR v.grp = $9::text)
       AND ` + candidatesMatch + `
     ORDER BY v.person, CASE v.grp WHEN 'active' THEN 0 WHEN 'hired' THEN 1 ELSE 2 END, v.submitted_at DESC, v.id DESC
 )
-SELECT candidate_name, candidate_email, id::text, job_id::text, stage, stage_kind, submitted_at, others
+SELECT candidate_name, candidate_email, candidate_country::text, id::text, job_id::text, stage, stage_kind, submitted_at, others
 FROM shown `
 
 // The page after the cursor ($10 submitted at, or the name; $11 id), per order. $12 is the page size.
@@ -87,9 +89,9 @@ ORDER BY lower(candidate_name), id LIMIT $12::int`,
 }
 
 var countCandidatesSQL = candidatesCTE + `, people AS (
-    SELECT ` + fmt.Sprintf(candidateTab, "") + ` AS tab FROM visible GROUP BY person
+    SELECT ` + fmt.Sprintf(candidateTab, "") + ` AS tab, bool_or(stage_kind = 'interview') AS interview FROM visible GROUP BY person
 )
-SELECT count(*) FILTER (WHERE tab = 'active')::int, count(*) FILTER (WHERE tab = 'hired')::int,
+SELECT count(*) FILTER (WHERE tab = 'active')::int, count(*) FILTER (WHERE interview)::int, count(*) FILTER (WHERE tab = 'hired')::int,
        count(*) FILTER (WHERE tab = 'disqualified')::int, count(*)::int FROM people`
 
 const candidateStagesSQL = candidatesCTE + `
@@ -104,6 +106,11 @@ SELECT DISTINCT source FROM hiring.applications WHERE tenant_id = $1::uuid AND j
 const candidateOtherJobsSQL = candidatesCTE + `
 SELECT person, job_id::text FROM visible WHERE person = ANY($3::text[]) AND id <> ALL($4::uuid[])
 GROUP BY person, job_id ORDER BY person, max(submitted_at) DESC, job_id`
+
+// Everything one person ($3) applied to except one application ($4).
+const personApplicationsSQL = candidatesCTE + `
+SELECT id::text, job_id::text, stage, stage_kind, submitted_at FROM visible WHERE person = $3::text AND id <> $4::uuid
+ORDER BY CASE grp WHEN 'active' THEN 0 WHEN 'hired' THEN 1 ELSE 2 END, submitted_at DESC, id DESC`
 
 const anyCandidateSQL = candidatesCTE + `
 SELECT EXISTS (SELECT 1 FROM visible v WHERE ` + candidatesMatch + `)`
@@ -140,7 +147,7 @@ func (s *Store) ListCandidates(ctx context.Context, tenantID string, q applicati
 			return fmt.Errorf("appstore: list candidates: %w", err)
 		}
 		page.Items, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (c applications.Candidate, err error) {
-			err = r.Scan(&c.Name, &c.Email, &c.ApplicationID, &c.JobID, &c.Stage, &c.StageKind, &c.SubmittedAt, &c.OtherApplications)
+			err = r.Scan(&c.Name, &c.Email, &c.Country, &c.ApplicationID, &c.JobID, &c.Stage, &c.StageKind, &c.SubmittedAt, &c.OtherApplications)
 			return c, err
 		})
 		if err != nil {
@@ -158,7 +165,7 @@ func (s *Store) ListCandidates(ctx context.Context, tenantID string, q applicati
 			}
 		}
 		var n applications.CandidateCounts
-		if err = tx.QueryRow(ctx, countCandidatesSQL, tenantID, q.VisibleJobs).Scan(&n.Active, &n.Hired, &n.Disqualified, &n.All); err != nil {
+		if err = tx.QueryRow(ctx, countCandidatesSQL, tenantID, q.VisibleJobs).Scan(&n.Active, &n.Interview, &n.Hired, &n.Disqualified, &n.All); err != nil {
 			return fmt.Errorf("appstore: count candidates: %w", err)
 		}
 		page.Counts = &n
@@ -185,6 +192,34 @@ func (s *Store) ListCandidates(ctx context.Context, tenantID string, q applicati
 		return nil, err
 	}
 	return page, nil
+}
+
+// OtherApplications implements applications.CandidateListStore.
+func (s *Store) OtherApplications(ctx context.Context, tenantID string, visibleJobs []string, jobID, appID string) ([]applications.PersonApplication, error) {
+	var out []applications.PersonApplication
+	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var person string
+		err := tx.QueryRow(ctx, `SELECT lower(candidate_email) FROM hiring.applications WHERE id = $1::uuid AND job_id = $2::uuid AND tenant_id = $3::uuid`,
+			appID, jobID, tenantID).Scan(&person)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return applications.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("appstore: other applications: %w", err)
+		}
+		rows, err := tx.Query(ctx, personApplicationsSQL, tenantID, visibleJobs, person, appID)
+		if err != nil {
+			return fmt.Errorf("appstore: other applications: %w", err)
+		}
+		if out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (a applications.PersonApplication, err error) {
+			err = r.Scan(&a.ApplicationID, &a.JobID, &a.Stage, &a.StageKind, &a.SubmittedAt)
+			return a, err
+		}); err != nil {
+			return fmt.Errorf("appstore: other applications: %w", err)
+		}
+		return nil
+	})
+	return out, err
 }
 
 // otherJobs sets OtherJobIDs of the people who have other applications.

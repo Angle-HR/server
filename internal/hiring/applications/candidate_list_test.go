@@ -49,6 +49,9 @@ type peopleStore struct {
 	got  []CandidateStoreQuery
 	page CandidatePage
 	err  error
+	// For OtherApplications: what it was asked with and answers.
+	visible []string
+	others  []PersonApplication
 }
 
 func (s *peopleStore) JobsWithApplications(context.Context, string) ([]string, error) {
@@ -60,6 +63,11 @@ func (s *peopleStore) ListCandidates(_ context.Context, _ string, q CandidateSto
 	p := s.page
 	p.Items = append([]Candidate(nil), s.page.Items...)
 	return &p, s.err
+}
+
+func (s *peopleStore) OtherApplications(_ context.Context, _ string, visible []string, _, _ string) ([]PersonApplication, error) {
+	s.visible = visible
+	return s.others, s.err
 }
 
 func peopleSvc() (*Service, *peopleStore, *peopleJobs) {
@@ -98,6 +106,37 @@ func TestCandidatesAskOnlyForJobsTheCallerCanSee(t *testing.T) {
 	}
 	if len(st.got) != 2 {
 		t.Error("a refused caller must not reach the store")
+	}
+}
+
+func (j *peopleJobs) JobAccess(ctx context.Context, tenant, id, user string) (*appjobs.JobAccess, error) {
+	all, err := j.JobsAccess(ctx, tenant, []string{id}, user)
+	if a, ok := all[id]; ok {
+		return &a, err
+	}
+	return nil, ErrNotFound
+}
+
+func TestOtherApplicationsAskOnlyForJobsTheCallerCanSee(t *testing.T) {
+	ctx, app := context.Background(), "bbbbbbbb-0000-4000-8000-000000000001"
+	s, st, _ := peopleSvc()
+	assigned := caller(owner, rbac.JobViewAssigned)
+	if got, err := s.OtherApplications(ctx, assigned, jobMine, app); err != nil || got == nil || len(got) != 0 {
+		t.Errorf("none: %v, %v; want an empty list", got, err)
+	}
+	st.others = []PersonApplication{{JobID: jobTeam}}
+	got, err := s.OtherApplications(ctx, assigned, jobMine, app)
+	if err != nil || len(got) != 1 || got[0].JobTitle != "data Analyst" || got[0].JobCode != "JB-2" {
+		t.Errorf("%+v, %v", got, err)
+	}
+	if want := []string{jobMine, jobTeam}; !reflect.DeepEqual(st.visible, want) {
+		t.Errorf("asked for %v, want %v", st.visible, want)
+	}
+	st.visible = nil
+	for what, id := range map[string][2]string{"a job they cannot see": {jobOther, app}, "no such application": {jobMine, "x"}} {
+		if _, err = s.OtherApplications(ctx, assigned, id[0], id[1]); !errors.Is(err, ErrNotFound) || st.visible != nil {
+			t.Errorf("%s: %v", what, err)
+		}
 	}
 }
 

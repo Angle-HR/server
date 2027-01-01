@@ -22,11 +22,11 @@ type CandidatePageEnvelope struct {
 // listCandidates godoc
 //
 //	@Summary		List the company's candidates
-//	@Description	Everyone who applied to a job the caller can see, one row per person (one email address). Applications of jobs the caller cannot see are left out of rows, counts, search, other_applications and other_jobs. A person is under active with at least one open application, under hired with none open and one hired, and under disqualified otherwise. All filters must match the same application: the row shows the newest match, and under all an open one before a hired one before any other. Within a filter any value matches. counts and options come with the first page only and do not change with search or filters.
+//	@Description	Everyone who applied to a job the caller can see, one row per person (one email address). Applications of jobs the caller cannot see are left out of rows, counts, search, other_applications and other_jobs. A person is under active with at least one open application, under hired with none open and one hired, and under disqualified otherwise. interview lists the people in active with an open application in an interview stage. All filters must match the same application: the row shows the newest match, and under all an open one before a hired one before any other. Within a filter any value matches. counts and options come with the first page only and do not change with search or filters.
 //	@Tags			hiring
 //	@Produce		json
 //	@Security		SessionCookie
-//	@Param			tab				query		string		false	"active (default), hired, disqualified or all"	Enums(active, hired, disqualified, all)
+//	@Param			tab				query		string		false	"active (default), interview, hired, disqualified or all"	Enums(active, interview, hired, disqualified, all)
 //	@Param			q				query		string		false	"Search by name or email"
 //	@Param			job				query		[]string	false	"Only these job ids"		collectionFormat(multi)
 //	@Param			stage			query		[]string	false	"Only these stage names"	collectionFormat(multi)
@@ -65,4 +65,30 @@ func (h *Handler) listCandidates(w http.ResponseWriter, r *http.Request) {
 	}
 	page, err := svc.ListCandidates(r.Context(), c, q)
 	finish(w, r, http.StatusOK, page, err)
+}
+
+// PersonApplicationsEnvelope lists applications of one person.
+type PersonApplicationsEnvelope struct {
+	Data []applications.PersonApplication `json:"data"`
+}
+
+// otherApplications godoc
+//
+//	@Summary		List a candidate's other applications
+//	@Description	The applications the same person (one email address) made to other jobs the caller can see: open ones first, then the newest. Applications of jobs the caller cannot see are left out. Opens nothing and records no review.
+//	@Tags			jobs
+//	@Produce		json
+//	@Security		SessionCookie
+//	@Param			id		path		string	true	"Job id"
+//	@Param			app_id	path		string	true	"Application id"
+//	@Success		200		{object}	apphttp.PersonApplicationsEnvelope
+//	@Failure		404		{object}	apidoc.ErrorEnvelope
+//	@Router			/jobs/{id}/applications/{app_id}/others [get]
+func (h *Handler) otherApplications(w http.ResponseWriter, r *http.Request) {
+	svc, c, ok := h.appScope(w, r)
+	if !ok {
+		return
+	}
+	list, err := svc.OtherApplications(r.Context(), c, jobID(r), appID(r))
+	finish(w, r, http.StatusOK, list, err)
 }

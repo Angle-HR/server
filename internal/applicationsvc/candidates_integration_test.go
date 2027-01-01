@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +98,10 @@ func TestCandidatesIntegration(t *testing.T) {
 	// Priya: two open applications, the newest for UX Researcher.
 	priyaD := apply(co, designer, "Priya Shah", "priya@x.test", "in_review", dInterview, "linkedin", 5)
 	priyaR := apply(co, researcher, "Priya Shah", "Priya@X.test", "received", rShort, "careers", 1)
+	// She moved between the two, so each has its own country.
+	if _, err := admin.Exec(ctx, `UPDATE hiring.applications SET candidate_country = 'FR', candidate_market = 'EU' WHERE id = $1::uuid`, priyaR); err != nil {
+		t.Fatal(err)
+	}
 	// Sam: open for one job, disqualified (and newer) for another.
 	samD := apply(co, designer, "Sam Okoro", "sam@x.test", "flagged", "", "direct", 20)
 	samR := apply(co, researcher, "Sam Okoro", "sam@x.test", "rejected", "", "careers", 2)
@@ -145,7 +150,7 @@ func TestCandidatesIntegration(t *testing.T) {
 	// Tabs: one row per person, each person in one tab, counted once.
 	p := get(all, Q{})
 	check("active", p, cleo, priyaR, amy, samD)
-	if *p.Counts != (applications.CandidateCounts{Active: 4, Hired: 1, Disqualified: 2, All: 7}) {
+	if *p.Counts != (applications.CandidateCounts{Active: 4, Interview: 1, Hired: 1, Disqualified: 2, All: 7}) {
 		t.Errorf("counts %+v", *p.Counts)
 	}
 	if r := p.Items[1]; r.JobTitle != "UX Researcher" || r.Stage != "Shortlisted" || r.StageKind != "shortlisted" || r.OtherApplications != 1 || r.Name != "Priya Shah" {
@@ -166,6 +171,9 @@ func TestCandidatesIntegration(t *testing.T) {
 	}
 	others("active", p, []string{}, []string{"Product Designer"}, []string{}, []string{"UX Researcher"})
 	check("hired", get(all, Q{Tab: "hired"}), hanaD)
+	// Priya is in Interview for her older application, which is the one shown there.
+	check("interview", get(all, Q{Tab: "interview"}), priyaD)
+	check("interview, filtered by another job", get(all, Q{Tab: "interview", JobIDs: []string{researcher}}))
 	p = get(all, Q{Tab: "disqualified"})
 	check("disqualified", p, willD, deeC)
 	if p.Items[0].Stage != "Withdrawn" || p.Items[0].StageKind != "withdrawn" || p.Items[1].Stage != "Disqualified" {
@@ -180,7 +188,7 @@ func TestCandidatesIntegration(t *testing.T) {
 	if p.Items[0].JobTitle != "Product Designer" || p.Items[0].Stage != "Interview" || !p.Items[0].SubmittedAt.Equal(now.Add(-5*24*time.Hour)) {
 		t.Errorf("Priya filtered by Product Designer: %+v", p.Items[0])
 	}
-	if *p.Counts != (applications.CandidateCounts{Active: 4, Hired: 1, Disqualified: 2, All: 7}) {
+	if *p.Counts != (applications.CandidateCounts{Active: 4, Interview: 1, Hired: 1, Disqualified: 2, All: 7}) {
 		t.Errorf("filters must not change the counts: %+v", *p.Counts)
 	}
 	check("job and stage of two applications", get(all, Q{JobIDs: []string{researcher}, Stages: []string{"Interview"}}))
@@ -249,7 +257,7 @@ func TestCandidatesIntegration(t *testing.T) {
 	// Limited access: the CFO job and its candidates are nowhere.
 	p = get(some, Q{})
 	check("recruiter, active", p, priyaR, amy, samD)
-	if *p.Counts != (applications.CandidateCounts{Active: 3, Hired: 1, Disqualified: 2, All: 6}) {
+	if *p.Counts != (applications.CandidateCounts{Active: 3, Interview: 1, Hired: 1, Disqualified: 2, All: 6}) {
 		t.Errorf("recruiter counts %+v", *p.Counts)
 	}
 	if len(p.Options.Jobs) != 2 || strings.Contains(strings.Join(p.Options.Sources, ","), "headhunter") {
@@ -261,6 +269,32 @@ func TestCandidatesIntegration(t *testing.T) {
 		t.Errorf("a hidden application is counted: %+v", p.Items[0])
 	}
 	others("a hidden job is not named", p, []string{})
+	// A person's other applications: open ones first, only for jobs the caller can see.
+	rest := func(what string, c applications.Caller, job, app string, want ...string) {
+		t.Helper()
+		got := []string{}
+		list, err := svc.OtherApplications(ctx, c, job, app)
+		for _, a := range list {
+			got = append(got, a.ApplicationID)
+		}
+		if err != nil || !slices.Equal(got, want) && len(got)+len(want) > 0 {
+			t.Errorf("%s: %v, %v; want %v", what, got, err, want)
+		}
+	}
+	rest("priya, any case of her address", all, designer, priyaD, priyaR)
+	rest("sam, open before newer", all, researcher, samR, samD)
+	rest("dee, for the founder", all, designer, deeD, deeC)
+	rest("dee, without the hidden job", some, designer, deeD)
+	rest("amy has one", all, designer, amy)
+	if _, err := svc.OtherApplications(ctx, all, researcher, priyaD); !errors.Is(err, applications.ErrNotFound) {
+		t.Errorf("an application of another job: %v", err)
+	}
+	// The country is that of the application shown.
+	for job, want := range map[string]string{researcher: "FR", designer: "GB"} {
+		if p = get(all, Q{Query: "priya", JobIDs: []string{job}}); len(p.Items) != 1 || p.Items[0].Country != want {
+			t.Errorf("country: %+v, want %s", p.Items, want)
+		}
+	}
 	others("the founder sees it", get(all, Q{Tab: "disqualified", Query: "dee"}), []string{"Product Designer"})
 	for name, q := range map[string]Q{"search": {Query: "cleo"}, "job": {JobIDs: []string{cfo}}, "source": {Sources: []string{"headhunter"}}, "foreign job": {JobIDs: []string{foreign}}} {
 		for _, tab := range []string{"active", "all"} {

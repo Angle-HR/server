@@ -20,8 +20,10 @@ var ErrNoCandidates = apperror.New(apperror.CodeServiceUnavailable, "candidates 
 var ErrCandidateCursor = errors.New("the cursor's application is gone")
 
 // Tabs of the candidates list. A person is in exactly one of Active, Hired and Disqualified, and always in All.
+// Interview is the part of Active with an open application in an interview stage.
 const (
 	TabActive       = "active"
+	TabInterview    = "interview"
 	TabHired        = "hired"
 	TabDisqualified = "disqualified"
 	TabAll          = "all"
@@ -59,6 +61,8 @@ type CandidateQuery struct {
 type Candidate struct {
 	Name  string `json:"name"`
 	Email string `json:"email"`
+	// Country is the one given in the application shown, as ISO 3166-1 alpha-2.
+	Country string `json:"country"`
 	// ApplicationID and JobID are those of the application shown.
 	ApplicationID string    `json:"application_id"`
 	JobID         string    `json:"job_id"`
@@ -75,9 +79,10 @@ type Candidate struct {
 	OtherJobIDs []string `json:"-"`
 }
 
-// CandidateCounts is the number of people in each tab. Search and filters do not change it.
+// CandidateCounts is the number of people in each tab. Those in Interview are in Active too. Search and filters do not change it.
 type CandidateCounts struct {
 	Active       int `json:"active"`
+	Interview    int `json:"interview"`
 	Hired        int `json:"hired"`
 	Disqualified int `json:"disqualified"`
 	All          int `json:"all"`
@@ -113,6 +118,17 @@ type CandidatePage struct {
 	MatchesInOtherTabs bool `json:"matches_in_other_tabs"`
 }
 
+// PersonApplication is one of a person's applications.
+type PersonApplication struct {
+	ApplicationID string    `json:"application_id"`
+	JobID         string    `json:"job_id"`
+	JobCode       string    `json:"job_code"`
+	JobTitle      string    `json:"job_title"`
+	Stage         string    `json:"stage"`
+	StageKind     string    `json:"stage_kind" enums:"applied,shortlisted,interview,offer,hired,disqualified,custom,withdrawn"`
+	SubmittedAt   time.Time `json:"submitted_at"`
+}
+
 // CandidateStoreQuery is a CandidateQuery the service has checked.
 type CandidateStoreQuery struct {
 	// VisibleJobs is every job the caller may see; nothing outside it is read.
@@ -138,6 +154,59 @@ type CandidateListStore interface {
 	// ListCandidates returns one page. Counts, options and MatchesInOtherTabs are set on the first page only; job
 	// codes and titles are left to the caller.
 	ListCandidates(ctx context.Context, tenantID string, q CandidateStoreQuery) (*CandidatePage, error)
+	// OtherApplications returns the applications to the visible jobs of the person behind an application, without that
+	// one: open ones first, then the newest. Job codes and titles are left to the caller. ErrNotFound when the job has
+	// no such application.
+	OtherApplications(ctx context.Context, tenantID string, visibleJobs []string, jobID, appID string) ([]PersonApplication, error)
+}
+
+// visibleJobs is every job with applications that the caller can see: their access by id, and the ids in order.
+func (s *Service) visibleJobs(ctx context.Context, c Caller) (map[string]JobAccess, []string, error) {
+	visible := []string{}
+	ids, err := s.People.JobsWithApplications(ctx, c.OrgID)
+	if err != nil || len(ids) == 0 {
+		return nil, visible, err
+	}
+	jobs, err := s.Jobs.JobsAccess(ctx, c.OrgID, ids, c.UserID)
+	if err != nil {
+		return nil, nil, err
+	}
+	for id, a := range jobs {
+		if canSee(c, &a) {
+			visible = append(visible, id)
+		}
+	}
+	sort.Strings(visible)
+	return jobs, visible, nil
+}
+
+// OtherApplications lists the other applications of the person behind one, for the jobs the caller can see.
+func (s *Service) OtherApplications(ctx context.Context, c Caller, jobID, appID string) ([]PersonApplication, error) {
+	if s.People == nil {
+		return nil, ErrNoCandidates
+	}
+	if _, err := s.access(ctx, c, jobID); err != nil {
+		return nil, err
+	}
+	if !formschema.IsUUID(appID) {
+		return nil, ErrNotFound
+	}
+	jobs, visible, err := s.visibleJobs(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.People.OtherApplications(ctx, c.OrgID, visible, jobID, appID)
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []PersonApplication{}
+	}
+	for i := range out {
+		a := jobs[out[i].JobID]
+		out[i].JobCode, out[i].JobTitle = a.Code, a.Title
+	}
+	return out, nil
 }
 
 // ListCandidates lists the people who applied to any job the caller can see, one row per person. Applications of other
@@ -154,22 +223,11 @@ func (s *Service) ListCandidates(ctx context.Context, c Caller, q CandidateQuery
 		return nil, err
 	}
 	first := sq.AfterID == ""
-	jobs := map[string]JobAccess{}
-	ids, err := s.People.JobsWithApplications(ctx, c.OrgID)
+	jobs, visible, err := s.visibleJobs(ctx, c)
 	if err != nil {
 		return nil, err
 	}
-	if len(ids) > 0 {
-		if jobs, err = s.Jobs.JobsAccess(ctx, c.OrgID, ids, c.UserID); err != nil {
-			return nil, err
-		}
-	}
-	sq.VisibleJobs = []string{}
-	for id, a := range jobs {
-		if canSee(c, &a) {
-			sq.VisibleJobs = append(sq.VisibleJobs, id)
-		}
-	}
+	sq.VisibleJobs = visible
 	if len(sq.VisibleJobs) == 0 {
 		page := &CandidatePage{Items: []Candidate{}}
 		if first {
@@ -178,7 +236,6 @@ func (s *Service) ListCandidates(ctx context.Context, c Caller, q CandidateQuery
 		}
 		return page, nil
 	}
-	sort.Strings(sq.VisibleJobs)
 
 	limit := sq.Limit
 	sq.Limit++
@@ -221,8 +278,8 @@ func candidateStoreQuery(q CandidateQuery) (CandidateStoreQuery, error) {
 	if sq.Tab == "" {
 		sq.Tab = TabActive
 	}
-	if !contains([]string{TabActive, TabHired, TabDisqualified, TabAll}, sq.Tab) {
-		return sq, invalid("tab", "tab must be active, hired, disqualified or all")
+	if !contains([]string{TabActive, TabInterview, TabHired, TabDisqualified, TabAll}, sq.Tab) {
+		return sq, invalid("tab", "tab must be active, interview, hired, disqualified or all")
 	}
 	if sq.Sort == "" {
 		sq.Sort = SortNewest

@@ -33,6 +33,14 @@ func (s *candidateStore) ListCandidates(_ context.Context, _ string, q applicati
 	return &applications.CandidatePage{Items: []applications.Candidate{{Name: "Ada", ApplicationID: tApp, JobID: tJob, Stage: "Applied", StageKind: "applied"}}}, nil
 }
 
+func (candidateJobs) JobAccess(context.Context, string, string, string) (*appjobs.JobAccess, error) {
+	return &appjobs.JobAccess{JobID: tJob, Code: "JB-1", Title: "Engineer", CreatedBy: tUser}, nil
+}
+
+func (*candidateStore) OtherApplications(context.Context, string, []string, string, string) ([]applications.PersonApplication, error) {
+	return []applications.PersonApplication{{ApplicationID: "other", JobID: tJob, Stage: "Offer", StageKind: "offer"}}, nil
+}
+
 func TestListCandidates(t *testing.T) {
 	st := &candidateStore{}
 	h := appRouter(New(Deps{Callers: stubDirectory{},
@@ -50,6 +58,10 @@ func TestListCandidates(t *testing.T) {
 		Stages: []string{"interview", "phone, first"}, Sources: []string{"linkedin"}, AppliedFrom: st.got.AppliedFrom, Limit: 11}
 	if !reflect.DeepEqual(st.got, want) || !st.got.AppliedFrom.Equal(time.Date(2026, 12, 29, 23, 0, 0, 0, time.UTC)) {
 		t.Errorf("%+v", st.got)
+	}
+	rec = do(h, http.MethodGet, "/jobs/"+tJob+"/applications/"+tApp+"/others", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"application_id":"other"`) || !strings.Contains(rec.Body.String(), `"job_title":"Engineer"`) {
+		t.Errorf("others: %d %s", rec.Code, rec.Body)
 	}
 	for _, bad := range []string{"applied_from=yesterday", "limit=0", "tab=x", "cursor=x"} {
 		if rec = do(h, http.MethodGet, "/hiring/candidates?"+bad, ""); rec.Code != http.StatusBadRequest {

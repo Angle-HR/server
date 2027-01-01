@@ -258,6 +258,10 @@
                     "description": "ApplicationID and JobID are those of the application shown.",
                     "type": "string"
                 },
+                "country": {
+                    "description": "Country is the one given in the application shown, as ISO 3166-1 alpha-2.",
+                    "type": "string"
+                },
                 "email": {
                     "type": "string"
                 },
@@ -318,6 +322,9 @@
                     "type": "integer"
                 },
                 "hired": {
+                    "type": "integer"
+                },
+                "interview": {
                     "type": "integer"
                 }
             },
@@ -935,6 +942,42 @@
                     },
                     "description": "StageCounts are the applications per stage id for the whole job, whatever the filters.",
                     "type": "object"
+                }
+            },
+            "type": "object"
+        },
+        "github_com_Angle-HR_server_internal_hiring_applications.PersonApplication": {
+            "properties": {
+                "application_id": {
+                    "type": "string"
+                },
+                "job_code": {
+                    "type": "string"
+                },
+                "job_id": {
+                    "type": "string"
+                },
+                "job_title": {
+                    "type": "string"
+                },
+                "stage": {
+                    "type": "string"
+                },
+                "stage_kind": {
+                    "enum": [
+                        "applied",
+                        "shortlisted",
+                        "interview",
+                        "offer",
+                        "hired",
+                        "disqualified",
+                        "custom",
+                        "withdrawn"
+                    ],
+                    "type": "string"
+                },
+                "submitted_at": {
+                    "type": "string"
                 }
             },
             "type": "object"
@@ -3302,6 +3345,17 @@
                 "data": {
                     "items": {
                         "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.Offer"
+                    },
+                    "type": "array"
+                }
+            },
+            "type": "object"
+        },
+        "internal_hiring_apphttp.PersonApplicationsEnvelope": {
+            "properties": {
+                "data": {
+                    "items": {
+                        "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.PersonApplication"
                     },
                     "type": "array"
                 }
@@ -9352,12 +9406,13 @@
         },
         "/hiring/candidates": {
             "get": {
-                "description": "Everyone who applied to a job the caller can see, one row per person (one email address). Applications of jobs the caller cannot see are left out of rows, counts, search, other_applications and other_jobs. A person is under active with at least one open application, under hired with none open and one hired, and under disqualified otherwise. All filters must match the same application: the row shows the newest match, and under all an open one before a hired one before any other. Within a filter any value matches. counts and options come with the first page only and do not change with search or filters.",
+                "description": "Everyone who applied to a job the caller can see, one row per person (one email address). Applications of jobs the caller cannot see are left out of rows, counts, search, other_applications and other_jobs. A person is under active with at least one open application, under hired with none open and one hired, and under disqualified otherwise. interview lists the people in active with an open application in an interview stage. All filters must match the same application: the row shows the newest match, and under all an open one before a hired one before any other. Within a filter any value matches. counts and options come with the first page only and do not change with search or filters.",
                 "parameters": [
                     {
-                        "description": "active (default), hired, disqualified or all",
+                        "description": "active (default), interview, hired, disqualified or all",
                         "enum": [
                             "active",
+                            "interview",
                             "hired",
                             "disqualified",
                             "all"
@@ -13538,6 +13593,53 @@
                     }
                 ],
                 "summary": "Withdraw an offer",
+                "tags": [
+                    "jobs"
+                ]
+            }
+        },
+        "/jobs/{id}/applications/{app_id}/others": {
+            "get": {
+                "description": "The applications the same person (one email address) made to other jobs the caller can see: open ones first, then the newest. Applications of jobs the caller cannot see are left out. Opens nothing and records no review.",
+                "parameters": [
+                    {
+                        "description": "Job id",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Application id",
+                        "in": "path",
+                        "name": "app_id",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_hiring_apphttp.PersonApplicationsEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "summary": "List a candidate's other applications",
                 "tags": [
                     "jobs"
                 ]

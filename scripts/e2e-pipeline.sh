@@ -2,7 +2,7 @@
 # End-to-end check of the application pipeline (ATS plan, phase 2) against the local stack (curl + jq).
 #
 #   a job's stages (seeded) -> custom stage, rename, reorder -> move an application between stages
-#   -> notes, tags, follow -> activity timeline -> disqualify with a reason (final) -> bulk move
+#   -> notes, tags, follow -> activity timeline -> disqualify with a reason -> reopen -> bulk move
 #
 # Needs a company with a published job that has at least two undecided applications (received or in_review):
 # run `STATE_FILE=state.env scripts/e2e-apply.sh` first, apply to the job a couple of times, and pass the file.
@@ -106,22 +106,28 @@ done
 grep -q "systems design" <<<"$LAST_BODY" && fail "note text must not appear in the timeline"
 ok "timeline complete and free of note text"
 
-step "6. disqualify is final"
+step "6. disqualify and reopen"
 api POST "/jobs/$JOB/applications/$A1/stage" "$(jq -nc --arg s "$DISQ" '{stage_id:$s}')"; want 400 "a reason is required"
 api POST "/jobs/$JOB/applications/$A1/stage" "$(jq -nc --arg s "$DISQ" '{stage_id:$s, reason:"made_up"}')"; want 400 "an unknown reason"
 api GET /hiring/disqualification-reasons; want 200 reasons
 api POST "/jobs/$JOB/applications/$A1/stage" "$(jq -nc --arg s "$DISQ" '{stage_id:$s, reason:"not_a_fit", note:"Thanks for your time."}')"; want 200 disqualify
 [ "$(jq -r '.data.status' <<<"$LAST_BODY")" = rejected ] || fail "status is rejected"
-api POST "/jobs/$JOB/applications/$A1/stage" "$(jq -nc --arg s "$INTERVIEW" '{stage_id:$s}')"; want 409 "no way back"
 api GET "/jobs/$JOB/applications/$A1"; want 200 detail
 [ "$(jq -r '.data.disqualify_reason' <<<"$LAST_BODY")" = not_a_fit ] || fail "the reason is on the application"
 api DELETE "/jobs/$JOB/stages/$DISQ"; want 409 "still locked"
-ok "a disqualified candidate stays disqualified"
+api POST "/jobs/$JOB/applications/$A1/stage" "$(jq -nc --arg s "$INTERVIEW" '{stage_id:$s}')"; want 200 "back to Interview"
+[ "$(jq -r '.data.status' <<<"$LAST_BODY")" = in_review ] || fail "in review again"
+api GET "/jobs/$JOB/applications/$A1"; want 200 detail
+[ "$(jq -r '.data.disqualify_reason // ""' <<<"$LAST_BODY")" = "" ] || fail "the reason went with the decision"
+api POST "/jobs/$JOB/applications/$A1/stage" "$(jq -nc --arg s "$DISQ" '{stage_id:$s, reason:"not_qualified", notify:false}')"; want 200 "disqualify again, quietly"
+ok "a disqualified candidate can be brought back"
 
 step "7. bulk"
-api POST "/jobs/$JOB/applications/bulk/stage" "$(jq -nc --arg a "$A1" --arg b "$A2" --arg s "$INTERVIEW" '{application_ids:[$a,$b], stage_id:$s}')"; want 200 bulk
+api POST "/jobs/$JOB/applications/bulk/stage" "$(jq -nc --arg a "$A1" --arg b "$A2" --arg s "$DISQ" '{application_ids:[$a,$b], stage_id:$s, reason:"other", notify:false}')"; want 200 bulk
 [ "$(jq -r --arg a "$A1" '.data[] | select(.application_id == $a) | .reason' <<<"$LAST_BODY")" = final ] || fail "the decided one is reported as final"
 [ "$(jq -r --arg b "$A2" '.data[] | select(.application_id == $b) | .ok' <<<"$LAST_BODY")" = true ] || fail "the open one moved"
+api POST "/jobs/$JOB/applications/bulk/stage" "$(jq -nc --arg a "$A1" --arg b "$A2" --arg s "$INTERVIEW" '{application_ids:[$a,$b], stage_id:$s}')"; want 200 "both back"
+[ "$(jq '[.data[] | select(.ok)] | length' <<<"$LAST_BODY")" = 2 ] || fail "both were reopened"
 api POST "/jobs/$JOB/applications/bulk/stage" "$(jq -nc --arg b "$A2" --arg s "$DISQ" '{application_ids:[$b], stage_id:$s}')"; want 400 "bulk disqualify needs a reason"
 api PUT "/jobs/$JOB/applications/$A2/follow"; want 204 follow
 api DELETE "/jobs/$JOB/applications/$A2/follow"; want 204 unfollow

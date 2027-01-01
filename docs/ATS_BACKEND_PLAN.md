@@ -7,7 +7,7 @@ Services stay as they are: applications owns applications, org owns companies, h
 
 ## What the design needs that the backend doesn't have
 
-- **Application statuses are final.** `rejected`, `hired` and `withdrawn` are terminal (migration 000016). The design lets you move a candidate between stages, including out of Disqualified or Hired.
+- **Application statuses were final.** `rejected`, `hired` and `withdrawn` were terminal (migration 000016); since migration 000032 the first two can be reopened (decision 1). The design lets you move a candidate between stages, including out of Disqualified or Hired.
 - **No stages, notes, tags, follows, activity feed, email history or interviews.** Only `app_audit_events` and the candidate-facing `email_outbox` exist.
 - **No offers or e-sign.**
 - **No company public profile.** `organizations` has `legal_name` but no slug, about text or logo. Public jobs only expose a sitemap list, so the client's company careers page runs on fixtures and `/api/v1/public/companies/<slug>` returns 404.
@@ -31,7 +31,7 @@ Services stay as they are: applications owns applications, org owns companies, h
 
 ## Phase 2: pipeline, notes, tags, activity (size L)
 
-**Status: built (migration `000026`, `scripts/e2e-pipeline.sh`).** Deviations from the plan below: there is no reinstate (decision 1 makes Disqualified, Hired and Withdrawn final); a bulk move never moves flagged applications and a bulk disqualify needs one reason for the whole batch; timeline entries hold ids and labels only, never note text; actor names are not resolved yet (the timeline returns `actor_id`; identity wiring comes later); disqualifying through a stage move from `received` is allowed, unlike the status endpoint which asks for `in_review` first; the list and detail carry `stage_id`, `followed`, `note_count` and tag ids, and the list takes `stage`, `tag` and `followed` filters. Tags need `job.manage_any`; stages and tags on an application need the same access as deciding on it; notes and follows need only view access to the job.
+**Status: built (migration `000026`, `scripts/e2e-pipeline.sh`).** Deviations from the plan below: there was no reinstate at first (it came with migration `000032`, see decision 1); a bulk move never moves flagged applications and a bulk disqualify needs one reason for the whole batch; timeline entries hold ids and labels only, never note text; actor names are not resolved yet (the timeline returns `actor_id`; identity wiring comes later); disqualifying through a stage move from `received` is allowed, unlike the status endpoint which asks for `in_review` first; the list and detail carry `stage_id`, `followed`, `note_count` and tag ids, and the list takes `stage`, `tag` and `followed` filters. Tags need `job.manage_any`; stages and tags on an application need the same access as deciding on it; notes and follows need only view access to the job.
 
 - **Stages:** `job_stages` (job, key, name, position, kind). Each job is seeded with Applied, Shortlisted, Interview, Offer, Hired and Disqualified, plus custom stages.
   - Add `stage_id` to applications. Keep `status` as the coarse lifecycle.
@@ -92,6 +92,8 @@ Other gaps to close along the way: company deletion removes offer, attachment an
 
 Outside the backend: the client needs a page at `/offers/{token}` (read, sign, decline, then the signed PDF), and its careers page still uses fixtures.
 
+**Built since:** edit, move, copy and delete candidates (migration `000033`; see the changelog). Left open: moves do not check the other job's countries; a rejection email a move stopped is not sent again on Undo; an edited email does not move a reapply block; copies and moves send no `applications.*` events yet.
+
 **Open decisions:** Brevo API or own Message-ID (item 4); which offer extras beyond the reminder (item 5).
 
 ## Cross-cutting
@@ -104,7 +106,13 @@ Outside the backend: the client needs a page at `/offers/{token}` (read, sign, d
 
 ## Decisions (settled)
 
-1. **Disqualified and Hired are final.** No reinstate action. Stage moves only happen between open stages; Disqualified, Hired and Withdrawn are terminal. The existing status rules in migration 000016 stay, so Phase 2 only adds stages on top of them. Disqualify keeps a reason and optional note.
+1. **Disqualified and Hired can be undone; Withdrawn is final.** Changed on 2026-12-31: they were final until then, and the hiring screens have Re-engage and Undo. A stage move out of either reopens the application:
+   - Out of Disqualified: anyone who may decide the application, to any other stage. Out of Hired: `job.manage_any`, or whoever hired them in the last 15 minutes (Undo). Straight to Disqualified only as that Undo.
+   - The decision, its reason and its note are cleared from the application. The timeline and the audit log keep them.
+   - The deletion date the application had before the decision comes back, for its files, answers and reviews too. It is never later than the date the candidate was first given.
+   - The reapply block goes, unless another application of the same person is still rejected.
+   - An email about the decision that has not gone out is cancelled, unless the caller keeps it (`keep_email`).
+   - An offer that was withdrawn stays withdrawn.
 2. **Stages are per job**, seeded from a default set when the job is created.
 3. **Company slug is chosen by the owner** (uniqueness and reserved-word checks).
 4. **E-sign starts with our own** signature and audit trail; no external provider.

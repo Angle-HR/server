@@ -18,7 +18,7 @@ var _ applications.CandidateListStore = (*Store)(nil)
 func (s *Store) JobsWithApplications(ctx context.Context, tenantID string) ([]string, error) {
 	var out []string
 	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT DISTINCT job_id::text FROM hiring.applications WHERE tenant_id = $1::uuid`, tenantID)
+		rows, err := tx.Query(ctx, `SELECT DISTINCT job_id::text FROM hiring.applications WHERE tenant_id = $1::uuid AND deleted_at IS NULL`, tenantID)
 		if err != nil {
 			return fmt.Errorf("appstore: jobs with applications: %w", err)
 		}
@@ -45,7 +45,7 @@ WITH visible AS (
            COALESCE(s.position, 0) AS stage_position
     FROM hiring.applications a
     LEFT JOIN hiring.app_job_stages s ON s.id = a.stage_id
-    WHERE a.tenant_id = $1::uuid AND a.job_id = ANY($2::uuid[])
+    WHERE a.tenant_id = $1::uuid AND a.job_id = ANY($2::uuid[]) AND a.deleted_at IS NULL
 )`
 
 // The one tab a person is in, over all their visible applications.
@@ -107,7 +107,8 @@ ORDER BY CASE stage_kind WHEN 'hired' THEN 1 WHEN 'disqualified' THEN 2 WHEN 'wi
          min(stage_position), lower(min(stage))`
 
 const candidateSourcesSQL = `
-SELECT DISTINCT source FROM hiring.applications WHERE tenant_id = $1::uuid AND job_id = ANY($2::uuid[]) ORDER BY source`
+SELECT DISTINCT source FROM hiring.applications WHERE tenant_id = $1::uuid AND job_id = ANY($2::uuid[]) AND deleted_at IS NULL
+ORDER BY source`
 
 // The jobs of the other applications of a page's people, in one query. $3 people, $4 the applications their rows show.
 const candidateOtherJobsSQL = candidatesCTE + `
@@ -208,7 +209,8 @@ func (s *Store) OtherApplications(ctx context.Context, tenantID string, visibleJ
 	var out []applications.PersonApplication
 	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		var person string
-		err := tx.QueryRow(ctx, `SELECT lower(candidate_email) FROM hiring.applications WHERE id = $1::uuid AND job_id = $2::uuid AND tenant_id = $3::uuid`,
+		err := tx.QueryRow(ctx, `SELECT lower(candidate_email) FROM hiring.applications WHERE id = $1::uuid AND job_id = $2::uuid AND tenant_id = $3::uuid
+			AND deleted_at IS NULL`,
 			appID, jobID, tenantID).Scan(&person)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return applications.ErrNotFound

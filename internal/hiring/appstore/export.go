@@ -15,7 +15,7 @@ SELECT a.id::text, a.candidate_name, a.candidate_email, COALESCE(s.name, ''), a.
 FROM unnest($3::text[]) WITH ORDINALITY AS wanted(id, ord)
 JOIN hiring.applications a ON a.id = wanted.id::uuid
 LEFT JOIN hiring.app_job_stages s ON s.id = a.stage_id AND s.tenant_id = a.tenant_id
-WHERE a.tenant_id = $1::uuid AND a.job_id = $2::uuid
+WHERE a.tenant_id = $1::uuid AND a.job_id = $2::uuid AND a.deleted_at IS NULL
 ORDER BY wanted.ord`
 
 // Export implements applications.Store. The audit entry holds the ids that went into the file, never the candidates'

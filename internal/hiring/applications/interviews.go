@@ -24,6 +24,7 @@ const (
 	MaxLocation         = 300
 	MaxInterviewNotes   = 2000
 	MaxInviteNote       = 1000
+	MaxInterviewTitle   = 200
 	DefaultDuration     = 60
 	MinDuration         = 15
 	MaxDuration         = 480
@@ -36,6 +37,11 @@ const (
 	KindVideo  = "video"
 	KindPhone  = "phone"
 	KindOnsite = "onsite"
+
+	// What an event is. An internal one is a meeting of the team about the candidate, who is not told of it.
+	TypePhone     = "phone"
+	TypeInterview = "interview"
+	TypeInternal  = "internal"
 
 	InterviewScheduled = "scheduled"
 	InterviewCompleted = "completed"
@@ -78,6 +84,10 @@ type Interview struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 	// Sequence counts changes; it is the calendar event's SEQUENCE.
 	Sequence int `json:"-"`
+	// Title is the team's name for the event. The candidate's invite does not carry it.
+	Title string `json:"title"`
+	// Type is phone, interview or internal; empty for one made without it.
+	Type string `json:"type"`
 	// Set on a person's schedule: who the interview is with and for which job.
 	CandidateName string `json:"candidate_name,omitempty"`
 	JobCode       string `json:"job_code,omitempty"`
@@ -113,6 +123,7 @@ type InterviewInput struct {
 	Location       string
 	Notes          string
 	InterviewerIDs []string
+	Title, Type    string
 	// Invite emails the candidate a calendar invite. Needs the company's reply-to address, where replies go.
 	Invite     bool
 	InviteNote string
@@ -127,6 +138,7 @@ type InterviewPatch struct {
 	Location       *string
 	Notes          *string
 	InterviewerIDs *[]string
+	Title, Type    *string
 	// Invite emails the candidate the updated invite.
 	Invite     bool
 	InviteNote string
@@ -167,6 +179,13 @@ func (s *Service) validateInterview(ctx context.Context, c Caller, a *JobAccess,
 	}
 	if !contains([]string{KindVideo, KindPhone, KindOnsite}, iv.Kind) {
 		return invalid("kind", "kind must be video, phone or onsite")
+	}
+	if !contains([]string{"", TypePhone, TypeInterview, TypeInternal}, iv.Type) {
+		return invalid("type", "type must be phone, interview or internal")
+	}
+	iv.Title = strings.Join(strings.Fields(iv.Title), " ")
+	if utf8.RuneCountInString(iv.Title) > MaxInterviewTitle {
+		return invalid("title", fmt.Sprintf("keep the title under %d characters", MaxInterviewTitle+1))
 	}
 	loc, err := cleanLocation(iv.Kind, iv.Location)
 	if err != nil {
@@ -301,6 +320,8 @@ func (s *Service) inviteMessage(ctx context.Context, c Caller, st *ChangeState, 
 		Company: st.Company, JobTitle: st.JobTitle, ICS: ics, Status: MsgQueued, ScheduledAt: s.now().UTC()}, nil
 }
 
+var errInternalInvite = invalid("invite", "candidates are not invited to internal meetings")
+
 // ScheduleInterview creates an interview and, when asked, emails the candidate the invite in the same step.
 func (s *Service) ScheduleInterview(ctx context.Context, c Caller, jobID, appID string, in InterviewInput) (*Interview, error) {
 	a, is, err := s.interviewDecider(ctx, c, jobID, appID)
@@ -316,11 +337,14 @@ func (s *Service) ScheduleInterview(ctx context.Context, c Caller, jobID, appID 
 	}
 	iv := &Interview{ID: uuid.NewString(), JobID: jobID, ApplicationID: appID, StartsAt: in.StartsAt, DurationMin: in.DurationMin,
 		Timezone: in.Timezone, Kind: in.Kind, Location: in.Location, Notes: in.Notes, InterviewerIDs: in.InterviewerIDs,
-		Status: InterviewScheduled, CreatedBy: c.UserID}
+		Title: in.Title, Type: in.Type, Status: InterviewScheduled, CreatedBy: c.UserID}
 	if err = s.validateInterview(ctx, c, a, iv, true); err != nil {
 		return nil, err
 	}
 	var msg *NewMessage
+	if in.Invite && iv.Type == TypeInternal {
+		return nil, errInternalInvite
+	}
 	if in.Invite {
 		if msg, err = s.inviteMessage(ctx, c, st, iv, "invite", in.InviteNote); err != nil {
 			return nil, err
@@ -348,7 +372,7 @@ func (s *Service) UpdateInterview(ctx context.Context, c Caller, jobID, appID, i
 	if iv.Status != InterviewScheduled {
 		return nil, ErrInterviewClosed
 	}
-	prev, moved := iv.Sequence, false
+	prev, moved, was := iv.Sequence, false, iv.Type
 	if p.StartsAt != nil {
 		moved = moved || !p.StartsAt.Equal(iv.StartsAt)
 		iv.StartsAt = *p.StartsAt
@@ -372,17 +396,34 @@ func (s *Service) UpdateInterview(ctx context.Context, c Caller, jobID, appID, i
 	if p.InterviewerIDs != nil {
 		iv.InterviewerIDs = *p.InterviewerIDs
 	}
+	if p.Title != nil {
+		iv.Title = *p.Title
+	}
+	if p.Type != nil {
+		iv.Type = *p.Type
+	}
 	if err = s.validateInterview(ctx, c, a, iv, moved); err != nil {
 		return nil, err
+	}
+	if iv.Type == TypeInternal && was != TypeInternal {
+		// The candidate may have been invited, and would still have it in their calendar.
+		return nil, invalid("type", "cancel this event and make a new one for an internal meeting")
+	}
+	if p.Invite && iv.Type == TypeInternal {
+		return nil, errInternalInvite
 	}
 	iv.Sequence++
 	var msg *NewMessage
 	if p.Invite {
+		what := "update"
+		if was == TypeInternal {
+			what = "invite" // the first they hear of it
+		}
 		st, lerr := s.loadChange(ctx, c, jobID, appID)
 		if lerr != nil {
 			return nil, lerr
 		}
-		if msg, err = s.inviteMessage(ctx, c, st, iv, "update", p.InviteNote); err != nil {
+		if msg, err = s.inviteMessage(ctx, c, st, iv, what, p.InviteNote); err != nil {
 			return nil, err
 		}
 	}
@@ -392,7 +433,8 @@ func (s *Service) UpdateInterview(ctx context.Context, c Caller, jobID, appID, i
 	return iv, nil
 }
 
-// CancelInterview cancels a scheduled interview and, when asked, tells the candidate (a calendar cancellation).
+// CancelInterview cancels a scheduled interview and, when asked, tells the candidate (a calendar cancellation). Of an
+// internal meeting they are never told: they did not know of it.
 func (s *Service) CancelInterview(ctx context.Context, c Caller, jobID, appID, id string, notify bool, note string) (*Interview, error) {
 	_, is, err := s.interviewDecider(ctx, c, jobID, appID)
 	if err != nil {
@@ -411,7 +453,7 @@ func (s *Service) CancelInterview(ctx context.Context, c Caller, jobID, appID, i
 	prev := iv.Sequence
 	iv.Status, iv.Sequence = InterviewCancelled, iv.Sequence+1
 	var msg *NewMessage
-	if notify {
+	if notify && iv.Type != TypeInternal {
 		st, lerr := s.loadChange(ctx, c, jobID, appID)
 		if lerr != nil {
 			return nil, lerr

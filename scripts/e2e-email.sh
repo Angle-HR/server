@@ -57,7 +57,7 @@ NAME="Interview invite $(date +%s)"
 api POST /hiring/email-templates "$(jq -nc --arg n "$NAME" '{name:$n, subject:"Next steps for {{job_title}}", body:"Hi {{candidate_name}},\n\nWe would like to talk about {{job_title}} at {{company}}.\n\n{{sender_name}}"}')"; want 201 "create template"
 TPL="$(jq -r '.data.id' <<<"$LAST_BODY")"
 api POST /hiring/email-templates "$(jq -nc --arg n "$NAME" '{name:$n, subject:"s", body:"b"}')"; want 409 "duplicate name"
-api POST /hiring/email-templates '{"name":"Bad","subject":"s","body":"Dear {{first_name}}"}'; want 400 "unknown placeholder"
+api POST /hiring/email-templates '{"name":"Bad","subject":"s","body":"Dear {{ssn}}"}'; want 400 "unknown placeholder"
 api GET /hiring/email-templates; want 200 list
 
 step "4. preview and send"

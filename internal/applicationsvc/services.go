@@ -94,21 +94,23 @@ func NewServices(d ServicesDeps) *Services {
 		}
 		store := &appstore.Store{DB: p, Jobs: jobs, Region: string(reg)}
 		svc := &applications.Service{
-			Store:     store,
-			Pipeline:  store,
-			Mail:      store,
-			Schedule:  store,
-			People:    store,
-			Contracts: store,
-			Attach:    store,
-			DocWriter: offerdoc.Write,
-			Jobs:      jobs,
-			Hasher:    hasher,
-			NoticeURL: noticeURL(config.NormalizePublicAPIURL(d.Config.PublicAPIURL)),
-			Names:     d.Names,
+			Store:      store,
+			Pipeline:   store,
+			Mail:       store,
+			Schedule:   store,
+			Candidates: store,
+			People:     store,
+			Contracts:  store,
+			Attach:     store,
+			DocWriter:  offerdoc.Write,
+			Jobs:       jobs,
+			Hasher:     hasher,
+			NoticeURL:  noticeURL(config.NormalizePublicAPIURL(d.Config.PublicAPIURL)),
+			Names:      d.Names,
 		}
 		if files, ferr := d.Router.Blob(reg); ferr == nil {
 			svc.Files = files
+			svc.Blobs = files
 			svc.Docs = files
 			svc.Scanner = scanners[string(reg)]
 		} else {

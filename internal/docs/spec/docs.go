@@ -3028,6 +3028,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
+                "description": "The team's, and the caller's own private ones.",
                 "produces": [
                     "application/json"
                 ],
@@ -3113,7 +3114,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "Needs job.manage_any. Messages already sent keep their text.",
+                "description": "Needs job.manage_any. Messages already sent keep their text. Somebody else's private template is not found.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3315,7 +3316,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "The company's reusable offer letters.",
+                "description": "The team's reusable offer letters, and the caller's own private ones, with who made each and how many offers made from it were sent.",
                 "produces": [
                     "application/json"
                 ],
@@ -5208,6 +5209,135 @@ const docTemplate = `{
                         }
                     }
                 }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "It is hidden at once and erased with its files 30 days later, unless restored. Needs job.manage_any, or to have copied it in the last 15 minutes. Refused while an offer is out.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Delete an application",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Application id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "All three are sent; phone is E.164 or \"\" for none. The application's answers change with it. An edit that changes something is written to the timeline (` + "`" + `candidate_edited` + "`" + `, with old and new values) and the audit log (the fields only). Refused when another candidate of the job has the email (409), or with a phone when the job's form has no phone question. Needs the right to decide the application. Returns the application.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Put right a candidate's name, email and phone",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Application id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Details",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.CandidateFields"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_hiring_apphttp.EditedEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                }
             }
         },
         "/jobs/{id}/applications/{app_id}/activity": {
@@ -5268,6 +5398,154 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/jobs/{id}/applications/{app_id}/assignees": {
+            "put": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "Replaces the list; an empty one clears it. At most 20 people of the company. It gives nobody access they do not have. Returns the ids, longest there first. Needs to be the job's creator, a hiring manager or recruiter on it, or job.manage_any.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Set who looks after an application",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Application id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "People",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_hiring_apphttp.AssigneesRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_hiring_apphttp.AssigneesEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/jobs/{id}/applications/{app_id}/copy": {
+            "post": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "A new application in the other job's Applied stage with what the candidate sent: details, answers and files. Nothing the team added goes with it, nor special category answers. The candidate stays in this job. Whoever made the copy can delete it within 15 minutes (Undo). The other job must be published or paused.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Copy an application to another job",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Application id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The other job",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_hiring_apphttp.JobRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/internal_hiring_apphttp.CopyEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
                         }
@@ -6201,6 +6479,134 @@ const docTemplate = `{
                 }
             }
         },
+        "/jobs/{id}/applications/{app_id}/job": {
+            "post": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "Into the other job's Applied stage, with its notes, emails, interviews, tags and timeline. The other job must be published or paused, and the caller must be able to decide on both. A disqualified candidate is reopened (its decision and reapply block go, a rejection email still waiting is stopped); a withdrawn, hired or flagged one, or one with an offer still out, is refused. ` + "`" + `DELETE` + "`" + ` on the same path, asked of the other job, takes the move back within 15 minutes.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Move an application to another job",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Application id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The other job",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_hiring_apphttp.JobRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "Asked of the job the application is in now. It goes back to the job, stage and status it had, its decision included; emails the move stopped stay stopped. Within 15 minutes of the move, by whoever made it or somebody with job.manage_any.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Take back a move to another job",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Application id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
         "/jobs/{id}/applications/{app_id}/notes": {
             "get": {
                 "security": [
@@ -6481,7 +6887,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "Saves a draft, or sends it with ` + "`" + `send` + "`" + `. The candidate must be in review. One live offer per application. The letter is filled in from placeholders when it is saved and is fixed once sent. The candidate gets an email with a single-use link that works until the offer expires; signing it hires the candidate.",
+                "description": "Saves a draft, or sends it with ` + "`" + `send` + "`" + `. A draft can be saved before it has a letter or a contract. The candidate must be in review. One live offer per application. The letter is filled in from placeholders when it is saved and is fixed once sent. The candidate gets an email with a single-use link that works until the offer expires; signing it hires the candidate.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6552,6 +6958,64 @@ const docTemplate = `{
             }
         },
         "/jobs/{id}/applications/{app_id}/offers/{offer_id}": {
+            "delete": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "Only a draft: an offer that was sent is withdrawn, and kept.",
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Throw a draft offer away",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Application id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Offer id",
+                        "name": "offer_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
             "patch": {
                 "security": [
                     {
@@ -6936,6 +7400,62 @@ const docTemplate = `{
                 }
             }
         },
+        "/jobs/{id}/applications/{app_id}/restore": {
+            "post": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "Within 30 days of the delete, as it was. Needs job.manage_any, or to have deleted it. Refused when the candidate has applied to the job again since (409).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Restore a deleted application",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Application id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_apidoc.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
         "/jobs/{id}/applications/{app_id}/review": {
             "post": {
                 "security": [
@@ -7020,7 +7540,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "To an open stage, a received application becomes in_review (unless the stage is Applied). To Hired or Disqualified the application is decided: it ends, its retention clock starts and the candidate is emailed unless the company turned that off. Disqualified needs a reason. A flagged application is moved only after its review; a decided one never moves.",
+                "description": "To an open stage, a received application becomes in_review (unless the stage is Applied). To Hired or Disqualified the application is decided: it ends, its retention clock starts and the candidate is emailed unless the company turned that off. Disqualified needs a reason. A flagged application is moved only after its review. A move out of Disqualified, or out of Hired, reopens the application: its decision, reason and reapply block are undone, it gets back the deletion date it had, and an email about the decision that has not gone out is cancelled unless ` + "`" + `keep_email` + "`" + ` is true. Out of Hired needs job.manage_any or to have hired them in the last 15 minutes; only the latter can go straight to Disqualified. Withdrawn applications never move.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7097,7 +7617,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "received to in_review or withdrawn; in_review to rejected, hired or withdrawn; flagged to withdrawn only. A flagged application is decided through its review. rejected, hired and withdrawn are final and start the retention clock. A rejection or hire emails the candidate unless the company turned that off. Needs to be the job's creator, a hiring manager or recruiter on it, or job.manage_any.",
+                "description": "received to in_review or withdrawn; in_review to rejected, hired or withdrawn; flagged to withdrawn only. A flagged application is decided through its review. rejected, hired and withdrawn start the retention clock and are not changed here; a stage move reopens a rejected or hired application. A rejection or hire emails the candidate unless the company turned that off. Needs to be the job's creator, a hiring manager or recruiter on it, or job.manage_any.",
                 "consumes": [
                     "application/json"
                 ],
@@ -10938,6 +11458,21 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Angle-HR_server_internal_hiring_applications.CandidateFields": {
+            "type": "object",
+            "properties": {
+                "email": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "phone": {
+                    "description": "Phone is in E.164, or \"\" for none.",
+                    "type": "string"
+                }
+            }
+        },
         "github_com_Angle-HR_server_internal_hiring_applications.CandidateJob": {
             "type": "object",
             "properties": {
@@ -11105,6 +11640,59 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Angle-HR_server_internal_hiring_applications.ContractField": {
+            "type": "object",
+            "properties": {
+                "height": {
+                    "type": "number"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "description": "Kind is signature, date, text, full_name, date_signed, checkbox or company.",
+                    "type": "string"
+                },
+                "part": {
+                    "description": "Part is the paragraph or page it hangs from, by position from 0.",
+                    "type": "integer"
+                },
+                "party": {
+                    "description": "Party is who fills it in: candidate or company.",
+                    "type": "string"
+                },
+                "width": {
+                    "type": "number"
+                },
+                "x": {
+                    "description": "X and Y are from the part's top left, on a page 800 wide.",
+                    "type": "number"
+                },
+                "y": {
+                    "type": "number"
+                }
+            }
+        },
+        "github_com_Angle-HR_server_internal_hiring_applications.ContractFile": {
+            "type": "object",
+            "properties": {
+                "content_type": {
+                    "type": "string"
+                },
+                "filename": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "size_bytes": {
+                    "type": "integer"
+                },
+                "url": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_Angle-HR_server_internal_hiring_applications.Detail": {
             "type": "object",
             "properties": {
@@ -11114,8 +11702,24 @@ const docTemplate = `{
                         "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.Answer"
                     }
                 },
+                "assignee_ids": {
+                    "description": "AssigneeIDs are the people looking after the application, longest there first.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "can_change_job": {
+                    "type": "boolean"
+                },
                 "can_decide": {
                     "description": "CanDecide tells the client whether to offer status changes and review decisions.",
+                    "type": "boolean"
+                },
+                "can_delete": {
+                    "type": "boolean"
+                },
+                "can_edit": {
                     "type": "boolean"
                 },
                 "consent_given_at": {
@@ -11334,6 +11938,14 @@ const docTemplate = `{
                 "timezone": {
                     "type": "string"
                 },
+                "title": {
+                    "description": "Title is the team's name for the event. The candidate's invite does not carry it.",
+                    "type": "string"
+                },
+                "type": {
+                    "description": "Type is phone, interview or internal; empty for one made without it.",
+                    "type": "string"
+                },
                 "updated_at": {
                     "type": "string"
                 }
@@ -11427,6 +12039,13 @@ const docTemplate = `{
                 "body": {
                     "type": "string"
                 },
+                "collaborator_ids": {
+                    "description": "CollaboratorIDs are the people working on the offer. It gives them no access.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "compensation": {
                     "type": "string"
                 },
@@ -11442,6 +12061,22 @@ const docTemplate = `{
                 "declined_at": {
                     "type": "string"
                 },
+                "details": {
+                    "description": "Details are the terms as they were entered. Left out for an offer made without them.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.OfferDetails"
+                        }
+                    ]
+                },
+                "document": {
+                    "description": "Document is the contract, or null until it is set up. An offer of words alone shows them as one without fields.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.OfferDocument"
+                        }
+                    ]
+                },
                 "expires_at": {
                     "type": "string"
                 },
@@ -11456,6 +12091,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "sent_at": {
+                    "type": "string"
+                },
+                "sent_to": {
+                    "description": "SentTo is the address the offer was last sent to.",
                     "type": "string"
                 },
                 "signed_at": {
@@ -11477,6 +12116,66 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "viewed_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Angle-HR_server_internal_hiring_applications.OfferDetails": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "description": "Amount is as it was typed: 39,000.",
+                    "type": "string"
+                },
+                "contract_type": {
+                    "description": "ContractType is full_time, part_time or freelance.",
+                    "type": "string"
+                },
+                "currency": {
+                    "description": "Currency is a three-letter code.",
+                    "type": "string"
+                },
+                "department": {
+                    "type": "string"
+                },
+                "end_date": {
+                    "type": "string"
+                },
+                "job_title": {
+                    "type": "string"
+                },
+                "pay_type": {
+                    "description": "PayType is hourly, monthly or annually.",
+                    "type": "string"
+                },
+                "start_date": {
+                    "description": "StartDate and EndDate are YYYY-MM-DD, or empty.",
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Angle-HR_server_internal_hiring_applications.OfferDocument": {
+            "type": "object",
+            "properties": {
+                "body": {
+                    "description": "Body is the words: ` + "`" + `# ` + "`" + ` and ` + "`" + `## ` + "`" + ` start headings, blank lines part paragraphs.",
+                    "type": "string"
+                },
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.ContractField"
+                    }
+                },
+                "file": {
+                    "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.ContractFile"
+                },
+                "source": {
+                    "description": "Source is template, for words, or upload, for a file.",
+                    "type": "string"
+                },
+                "template_id": {
+                    "description": "TemplateID is the offer template it was made from, or empty.",
                     "type": "string"
                 }
             }
@@ -11516,13 +12215,34 @@ const docTemplate = `{
                 "body": {
                     "type": "string"
                 },
+                "created_at": {
+                    "type": "string"
+                },
                 "id": {
+                    "type": "string"
+                },
+                "last_used_at": {
                     "type": "string"
                 },
                 "name": {
                     "type": "string"
                 },
+                "owner_id": {
+                    "description": "OwnerID is who made it, and OwnerName their name when it is known.",
+                    "type": "string"
+                },
+                "owner_name": {
+                    "type": "string"
+                },
                 "updated_at": {
+                    "type": "string"
+                },
+                "uses": {
+                    "description": "Uses is how many offers made from it were sent, and LastUsedAt when the last one was.",
+                    "type": "integer"
+                },
+                "visibility": {
+                    "description": "Visibility is VisibleToMe or VisibleToEveryone.",
                     "type": "string"
                 }
             }
@@ -11731,6 +12451,13 @@ const docTemplate = `{
         "github_com_Angle-HR_server_internal_hiring_applications.Summary": {
             "type": "object",
             "properties": {
+                "assignee_ids": {
+                    "description": "AssigneeIDs are the people looking after the application, longest there first.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "country": {
                     "type": "string"
                 },
@@ -11803,16 +12530,30 @@ const docTemplate = `{
                 "body": {
                     "type": "string"
                 },
+                "created_by": {
+                    "type": "string"
+                },
                 "id": {
                     "type": "string"
                 },
                 "name": {
                     "type": "string"
                 },
+                "stages": {
+                    "description": "Stages are the stage kinds the template is meant for, or StageAll. Empty when nobody said.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "subject": {
                     "type": "string"
                 },
                 "updated_at": {
+                    "type": "string"
+                },
+                "visibility": {
+                    "description": "Visibility is VisibleToMe or VisibleToEveryone.",
                     "type": "string"
                 }
             }
@@ -12298,6 +13039,13 @@ const docTemplate = `{
                 },
                 "company_name": {
                     "type": "string"
+                },
+                "features": {
+                    "description": "Features are what this version of the API can do that an earlier one could not. A client released before or\nafter the server uses it to offer only what will be accepted.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "permissions": {
                     "type": "array",
@@ -13468,6 +14216,10 @@ const docTemplate = `{
                 "note": {
                     "type": "string"
                 },
+                "notify": {
+                    "description": "Notify false sends the candidate no email about it, not even the standard one. Leave the message out with it.",
+                    "type": "boolean"
+                },
                 "reason": {
                     "description": "Reason is a disqualification reason code, optional when rejecting.",
                     "type": "string"
@@ -13488,6 +14240,10 @@ const docTemplate = `{
                 "note": {
                     "type": "string"
                 },
+                "notify": {
+                    "description": "Notify false sends the candidate no email about it, not even the standard one. Leave the message out with it.",
+                    "type": "boolean"
+                },
                 "reason": {
                     "description": "Reason is a disqualification reason code, optional with a rejection.",
                     "type": "string"
@@ -13501,6 +14257,28 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "tag_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "internal_hiring_apphttp.AssigneesEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "internal_hiring_apphttp.AssigneesRequest": {
+            "type": "object",
+            "properties": {
+                "user_ids": {
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -13558,6 +14336,10 @@ const docTemplate = `{
                 "note": {
                     "type": "string"
                 },
+                "notify": {
+                    "description": "Notify false sends the candidate no email about it, not even the standard one. Leave the message out with it.",
+                    "type": "boolean"
+                },
                 "reason": {
                     "type": "string"
                 },
@@ -13582,11 +14364,35 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_hiring_apphttp.CopyEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/internal_hiring_apphttp.CopyResult"
+                }
+            }
+        },
+        "internal_hiring_apphttp.CopyResult": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_hiring_apphttp.DeclineRequest": {
             "type": "object",
             "properties": {
                 "reason": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_hiring_apphttp.EditedEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.Detail"
                 }
             }
         },
@@ -13683,6 +14489,13 @@ const docTemplate = `{
                 },
                 "timezone": {
                     "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "type": {
+                    "description": "Type cannot become internal: cancel the event and make a new one.",
+                    "type": "string"
                 }
             }
         },
@@ -13726,6 +14539,14 @@ const docTemplate = `{
                 "timezone": {
                     "description": "Timezone is the IANA zone the interview is planned in, for example Europe/London.",
                     "type": "string"
+                },
+                "title": {
+                    "description": "Title is the team's name for the event (at most 200 characters). Candidates never see it.",
+                    "type": "string"
+                },
+                "type": {
+                    "description": "Type is phone, interview or internal: a meeting of the team, which the candidate cannot be invited to.",
+                    "type": "string"
                 }
             }
         },
@@ -13737,6 +14558,14 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.Interview"
                     }
+                }
+            }
+        },
+        "internal_hiring_apphttp.JobRequest": {
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "type": "string"
                 }
             }
         },
@@ -13762,7 +14591,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "schedule_at": {
-                    "description": "ScheduleAt sends the message then (RFC 3339), between a minute and 90 days from now. Not with a decision.",
+                    "description": "ScheduleAt sends the message then (RFC 3339), between a minute and 90 days from now.",
                     "type": "string"
                 },
                 "subject": {
@@ -13795,6 +14624,10 @@ const docTemplate = `{
         "internal_hiring_apphttp.MoveStageRequest": {
             "type": "object",
             "properties": {
+                "keep_email": {
+                    "description": "KeepEmail, when the move undoes a decision, lets the email about it go out if it is still waiting. Without it\nthat email is cancelled.",
+                    "type": "boolean"
+                },
                 "message": {
                     "description": "Message is emailed to the candidate when the move is to Hired or Disqualified, instead of the standard email.",
                     "allOf": [
@@ -13805,6 +14638,10 @@ const docTemplate = `{
                 },
                 "note": {
                     "type": "string"
+                },
+                "notify": {
+                    "description": "Notify false sends the candidate no email about it, not even the standard one. Leave the message out with it.",
+                    "type": "boolean"
                 },
                 "reason": {
                     "description": "Reason is a disqualification reason code (GET /hiring/disqualification-reasons); needed for Disqualified.",
@@ -13867,8 +14704,27 @@ const docTemplate = `{
                 "body": {
                     "type": "string"
                 },
+                "collaborator_ids": {
+                    "description": "CollaboratorIDs replace the people working on the offer.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "compensation": {
                     "type": "string"
+                },
+                "details": {
+                    "description": "Details replace all the terms.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.OfferDetails"
+                        }
+                    ]
+                },
+                "document": {
+                    "description": "Document replaces the contract, and with it the letter; null takes it off.",
+                    "type": "object"
                 },
                 "start_date": {
                     "type": "string"
@@ -13882,11 +14738,34 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "body": {
-                    "description": "Body is the letter. Placeholders: {{candidate_name}}, {{job_title}}, {{company}}, {{sender_name}}, {{start_date}}, {{compensation}}.",
+                    "description": "Body is the letter. A draft can be without one. Placeholders: {{candidate_name}} (or {{full_name}}), {{job_title}},\n{{company}} (or {{company_name}}), {{sender_name}}, {{start_date}}, {{compensation}}. {{contract_type}} and\n{{company_address}} are kept as they are, and have to be filled in before it is sent.",
                     "type": "string"
+                },
+                "collaborator_ids": {
+                    "description": "CollaboratorIDs are people of the company who work on the offer (at most 20). It gives them no access.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "compensation": {
                     "type": "string"
+                },
+                "details": {
+                    "description": "Details are the terms as they were entered. compensation and start_date follow them when left out.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.OfferDetails"
+                        }
+                    ]
+                },
+                "document": {
+                    "description": "Document is the contract. Its body is the letter, whatever body says.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Angle-HR_server_internal_hiring_applications.OfferDocument"
+                        }
+                    ]
                 },
                 "expires_in_days": {
                     "description": "ExpiresInDays is how long the link works: 7 by default, 30 at most.",
@@ -13913,6 +14792,14 @@ const docTemplate = `{
         "internal_hiring_apphttp.OfferSendRequest": {
             "type": "object",
             "properties": {
+                "email": {
+                    "description": "Email is the message that carries the link, in place of the standard one. Besides the placeholders of any email it\nhas {{offer_link}} and {{offer_deadline}}. The offer's address by its id (/offers/{offer_id}) becomes the link too,\nand an email with neither gets the link at its end. It cannot be scheduled.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_hiring_apphttp.MessageRequest"
+                        }
+                    ]
+                },
                 "expires_in_days": {
                     "type": "integer"
                 }
@@ -13933,6 +14820,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "name": {
+                    "type": "string"
+                },
+                "visibility": {
+                    "description": "Visibility is me or everyone (the default). Only the person who made a template can set it to me.",
                     "type": "string"
                 }
             }
@@ -14091,13 +14982,24 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "body": {
-                    "description": "Body is plain text. Blank lines start a new paragraph. Placeholders: {{candidate_name}}, {{job_title}},\n{{company}}, {{sender_name}}.",
+                    "description": "Body is plain text. Blank lines start a new paragraph. Placeholders, each also as {{name|fallback}}:\n{{candidate_name}}, {{full_name}}, {{first_name}}, {{last_name}}, {{job_title}}, {{company}}, {{company_name}},\n{{sender_name}}, {{sender_title}}, {{sender_phone}}, {{interview_date}}, {{duration}}, {{meeting_link}},\n{{booking_link}}, {{interviewer_name}}, {{interviewer_title}}, {{privacy_notice_link}}, {{careers_page}}.",
                     "type": "string"
                 },
                 "name": {
                     "type": "string"
                 },
+                "stages": {
+                    "description": "Stages are the stage kinds the template is for: applied, shortlisted, interview, offer, hired, disqualified,\ncustom, or all. Left out, they stay as they are.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "subject": {
+                    "type": "string"
+                },
+                "visibility": {
+                    "description": "Visibility is me or everyone (the default). Only the person who made a template can set it to me.",
                     "type": "string"
                 }
             }

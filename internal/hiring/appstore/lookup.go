@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const jobOfApplicationSQL = `SELECT job_id::text FROM hiring.applications WHERE id = $1::uuid AND tenant_id = $2::uuid`
+const jobOfApplicationSQL = `SELECT job_id::text FROM hiring.applications WHERE id = $1::uuid AND tenant_id = $2::uuid AND deleted_at IS NULL`
 
 // JobOfApplication returns the job an application belongs to, for callers (the gRPC API) that address an
 // application by its id alone. ErrNotFound when the company has no such application.

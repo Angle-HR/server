@@ -107,6 +107,8 @@ type Summary struct {
 	Followed  bool     `json:"followed"`
 	NoteCount int      `json:"note_count"`
 	TagIDs    []string `json:"tag_ids"`
+	// AssigneeIDs are the people looking after the application, longest there first.
+	AssigneeIDs []string `json:"assignee_ids"`
 }
 
 // StoreListQuery is a list request after validation.
@@ -196,6 +198,9 @@ type Detail struct {
 	RetentionUntil   time.Time  `json:"retention_until"`
 	// CanDecide tells the client whether to offer status changes and review decisions.
 	CanDecide bool `json:"can_decide"`
+	// Permissions say whether to offer editing the candidate, moving or copying them to another job, and deleting
+	// them (candidates.go).
+	Permissions
 }
 
 // OpenInput asks the store to load an application and record that someone opened it.
@@ -239,6 +244,10 @@ type ChangeState struct {
 	Review             *ReviewState
 	ReapplyBlockMonths int
 	SendStatusEmails   bool
+	// DecidedAt and DecidedBy are when and by whom a decided application was decided; DecidedBy is "" when it was
+	// not a person of the company (a candidate who signed an offer).
+	DecidedAt *time.Time
+	DecidedBy string
 }
 
 // Block is a reapply block to record with a rejection.
@@ -264,6 +273,17 @@ type Change struct {
 	Email    *apply.OutboxEmail
 	// Message is a message written by a person; it replaces Email.
 	Message *NewMessage
+	// Reopen takes a rejected or hired application out of its decision. Without it a decided application never
+	// changes.
+	Reopen *Reopen
+}
+
+// Reopen is what undoing a decision brings with it, besides the new status.
+type Reopen struct {
+	// EmailHMAC, when set, lifts the reapply block the rejection put on the candidate.
+	EmailHMAC string
+	// KeepEmail lets the email about the decision go out although it was undone.
+	KeepEmail bool
 }
 
 // Store is one region's database as this package uses it.
@@ -312,6 +332,10 @@ type Service struct {
 	Mail MessageStore
 	// Schedule keeps interviews.
 	Schedule InterviewStore
+	// Candidates keeps edits, moves and copies to other jobs, and deletes. Nil turns those routes off.
+	Candidates CandidateStore
+	// Blobs copies an application's files for a copy in another job.
+	Blobs Blobs
 	// People lists candidates across jobs.
 	People CandidateListStore
 	// Contracts keeps offers; Docs stores their signed documents and DocWriter makes them.
@@ -475,6 +499,9 @@ func (s *Service) Get(ctx context.Context, c Caller, jobID, appID string) (*Deta
 		return nil, err
 	}
 	d.CanDecide = decide
+	if s.Candidates != nil {
+		d.Permissions = permissionsOn(c, a)
+	}
 	return d, nil
 }
 
@@ -508,7 +535,7 @@ func (s *Service) File(ctx context.Context, c Caller, jobID, appID, fileID strin
 }
 
 // transitions are the plain status changes. A flagged application leaves "flagged" only through Review, and a
-// final status never changes.
+// final status only through a stage move that reopens it (MoveStage).
 var transitions = map[string][]string{
 	StatusReceived: {StatusInReview, StatusWithdrawn},
 	StatusFlagged:  {StatusWithdrawn},
@@ -523,6 +550,9 @@ type StatusInput struct {
 	Reason string
 	// Message, with a hire or a rejection, is emailed to the candidate instead of the standard email.
 	Message *MessageInput
+	// Notify false decides without any email to the candidate. Nil is the usual: the message, or the standard email
+	// when the company has those on.
+	Notify *bool
 }
 
 // Result is the outcome of a status change.
@@ -536,6 +566,20 @@ type applyOpts struct {
 	StageID, Reason string
 	// Message is written by a person and goes to the candidate with a hire or a rejection, instead of the standard email.
 	Message *MessageInput
+	// Silent sends the candidate nothing, not even the standard email.
+	Silent bool
+	Reopen *Reopen
+}
+
+// silent reads the notify field of a decision. Asking for no email and sending one along is a mistake worth saying.
+func silent(notify *bool, message *MessageInput) (bool, error) {
+	if notify == nil || *notify {
+		return false, nil
+	}
+	if message != nil {
+		return false, invalid("notify", "leave the message out to send no email")
+	}
+	return true, nil
 }
 
 func cleanReason(to, reason string) (string, error) {
@@ -593,7 +637,11 @@ func (s *Service) SetStatus(ctx context.Context, c Caller, jobID, appID string, 
 	if err != nil {
 		return nil, err
 	}
-	return s.apply(ctx, c, a, st, appID, in.Status, note, "", applyOpts{Reason: reason, Message: in.Message})
+	quiet, err := silent(in.Notify, in.Message)
+	if err != nil {
+		return nil, err
+	}
+	return s.apply(ctx, c, a, st, appID, in.Status, note, "", applyOpts{Reason: reason, Message: in.Message, Silent: quiet})
 }
 
 // ReviewInput is the decision on a flagged application.
@@ -604,6 +652,8 @@ type ReviewInput struct {
 	Reason string
 	// Message is emailed to the candidate with a rejection, instead of the standard email.
 	Message *MessageInput
+	// Notify false rejects without any email to the candidate.
+	Notify *bool
 }
 
 // Review decides a flagged application. The reviewer must have opened the application since it was flagged: the
@@ -645,7 +695,11 @@ func (s *Service) Review(ctx context.Context, c Caller, jobID, appID string, in 
 	if err != nil {
 		return nil, err
 	}
-	return s.apply(ctx, c, a, st, appID, to, note, in.Decision, applyOpts{Reason: reason, Message: in.Message})
+	quiet, err := silent(in.Notify, in.Message)
+	if err != nil {
+		return nil, err
+	}
+	return s.apply(ctx, c, a, st, appID, to, note, in.Decision, applyOpts{Reason: reason, Message: in.Message, Silent: quiet})
 }
 
 // apply works out everything a change brings with it and has the store do it in one transaction: the retention
@@ -656,7 +710,7 @@ func (s *Service) apply(ctx context.Context, c Caller, a *JobAccess, st *ChangeS
 	ch := &Change{
 		AppID: appID, JobID: a.JobID, ActorID: c.UserID, From: st.Status, To: to, Note: note, Now: now,
 		RetentionMonths: a.RetentionMonths, Decision: decision,
-		StageID: o.StageID, Reason: o.Reason,
+		StageID: o.StageID, Reason: o.Reason, Reopen: o.Reopen,
 	}
 	if o.Message != nil && !Final(to) {
 		return nil, invalid("message", "a message goes with a hire or a rejection")
@@ -674,7 +728,7 @@ func (s *Service) apply(ctx context.Context, c Caller, a *JobAccess, st *ChangeS
 				return nil, err
 			}
 			ch.Message = m
-		} else if st.SendStatusEmails && (to == StatusRejected || to == StatusHired) {
+		} else if !o.Silent && st.SendStatusEmails && (to == StatusRejected || to == StatusHired) {
 			kind := "application_rejected"
 			if to == StatusHired {
 				kind = "application_hired"

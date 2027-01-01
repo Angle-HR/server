@@ -16,21 +16,54 @@ var _ applications.OfferStore = (*Store)(nil)
 
 // ---- templates ----
 
+const offerTemplateCols = `id::text, name, body, visibility, COALESCE(created_by::text, ''), uses, last_used_at, created_at, updated_at`
+
+func scanOfferTemplate(row pgx.Row) (*applications.OfferTemplate, error) {
+	var t applications.OfferTemplate
+	if err := row.Scan(&t.ID, &t.Name, &t.Body, &t.Visibility, &t.OwnerID, &t.Uses, &t.LastUsedAt, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+// offerTemplateTx runs one statement that returns a template.
+func (s *Store) offerTemplateTx(ctx context.Context, tenantID, what, sql string, args ...any) (*applications.OfferTemplate, error) {
+	var t *applications.OfferTemplate
+	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		t, err = scanOfferTemplate(tx.QueryRow(ctx, sql, args...))
+		switch {
+		case err == nil:
+			return nil
+		case errors.Is(err, pgx.ErrNoRows):
+			return ErrNotFound
+		case mapPgError(err) == ErrConflict:
+			return applications.ErrExists
+		}
+		return fmt.Errorf("appstore: %s offer template: %w", what, err)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
 // OfferTemplates implements applications.OfferStore.
-func (s *Store) OfferTemplates(ctx context.Context, tenantID string) ([]applications.OfferTemplate, error) {
+func (s *Store) OfferTemplates(ctx context.Context, tenantID, actorID string) ([]applications.OfferTemplate, error) {
 	out := []applications.OfferTemplate{}
 	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id::text, name, body, updated_at FROM hiring.app_offer_templates WHERE tenant_id = $1::uuid ORDER BY lower(name)`, tenantID)
+		rows, err := tx.Query(ctx, `SELECT `+offerTemplateCols+` FROM hiring.app_offer_templates
+WHERE tenant_id = $1::uuid AND `+templateSeen+` ORDER BY lower(name), id`, tenantID, actorID)
 		if err != nil {
 			return fmt.Errorf("appstore: list offer templates: %w", err)
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var t applications.OfferTemplate
-			if err = rows.Scan(&t.ID, &t.Name, &t.Body, &t.UpdatedAt); err != nil {
+			t, err := scanOfferTemplate(rows)
+			if err != nil {
 				return fmt.Errorf("appstore: scan offer template: %w", err)
 			}
-			out = append(out, t)
+			out = append(out, *t)
 		}
 		return rows.Err()
 	})
@@ -38,69 +71,30 @@ func (s *Store) OfferTemplates(ctx context.Context, tenantID string) ([]applicat
 }
 
 // OfferTemplate implements applications.OfferStore.
-func (s *Store) OfferTemplate(ctx context.Context, tenantID, id string) (*applications.OfferTemplate, error) {
-	var t applications.OfferTemplate
-	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT id::text, name, body, updated_at FROM hiring.app_offer_templates WHERE id = $1::uuid AND tenant_id = $2::uuid`,
-			id, tenantID).Scan(&t.ID, &t.Name, &t.Body, &t.UpdatedAt)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &t, nil
+func (s *Store) OfferTemplate(ctx context.Context, tenantID, actorID, id string) (*applications.OfferTemplate, error) {
+	return s.offerTemplateTx(ctx, tenantID, "read", `SELECT `+offerTemplateCols+` FROM hiring.app_offer_templates
+WHERE id = $3::uuid AND tenant_id = $1::uuid AND `+templateSeen, tenantID, actorID, id)
 }
 
 // CreateOfferTemplate implements applications.OfferStore.
-func (s *Store) CreateOfferTemplate(ctx context.Context, tenantID, actorID, name, body string) (*applications.OfferTemplate, error) {
-	var t applications.OfferTemplate
-	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `INSERT INTO hiring.app_offer_templates (tenant_id, name, body, created_by) VALUES ($1::uuid, $2, $3, NULLIF($4, '')::uuid)
-RETURNING id::text, name, body, updated_at`, tenantID, name, body, actorID).Scan(&t.ID, &t.Name, &t.Body, &t.UpdatedAt)
-		if err != nil {
-			if mapPgError(err) == ErrConflict {
-				return applications.ErrExists
-			}
-			return fmt.Errorf("appstore: create offer template: %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &t, nil
+func (s *Store) CreateOfferTemplate(ctx context.Context, tenantID, actorID string, in applications.OfferTemplateInput) (*applications.OfferTemplate, error) {
+	return s.offerTemplateTx(ctx, tenantID, "create", `INSERT INTO hiring.app_offer_templates (tenant_id, created_by, name, body, visibility)
+VALUES ($1::uuid, NULLIF($2, '')::uuid, $3, $4, COALESCE($5::text, 'everyone')) RETURNING `+offerTemplateCols,
+		tenantID, actorID, in.Name, in.Body, in.Visibility)
 }
 
 // UpdateOfferTemplate implements applications.OfferStore.
-func (s *Store) UpdateOfferTemplate(ctx context.Context, tenantID, id, name, body string) (*applications.OfferTemplate, error) {
-	var t applications.OfferTemplate
-	err := s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `UPDATE hiring.app_offer_templates SET name = $3, body = $4, updated_at = now()
-WHERE id = $1::uuid AND tenant_id = $2::uuid RETURNING id::text, name, body, updated_at`, id, tenantID, name, body).Scan(&t.ID, &t.Name, &t.Body, &t.UpdatedAt)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			if mapPgError(err) == ErrConflict {
-				return applications.ErrExists
-			}
-			return fmt.Errorf("appstore: update offer template: %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &t, nil
+func (s *Store) UpdateOfferTemplate(ctx context.Context, tenantID, actorID, id string, in applications.OfferTemplateInput) (*applications.OfferTemplate, error) {
+	return s.offerTemplateTx(ctx, tenantID, "update", `UPDATE hiring.app_offer_templates
+SET name = $4, body = $5, visibility = COALESCE($6::text, visibility), updated_at = now()
+WHERE id = $3::uuid AND tenant_id = $1::uuid AND `+templateSeen+` RETURNING `+offerTemplateCols,
+		tenantID, actorID, id, in.Name, in.Body, in.Visibility)
 }
 
 // DeleteOfferTemplate implements applications.OfferStore.
-func (s *Store) DeleteOfferTemplate(ctx context.Context, tenantID, id string) error {
+func (s *Store) DeleteOfferTemplate(ctx context.Context, tenantID, actorID, id string) error {
 	return s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `DELETE FROM hiring.app_offer_templates WHERE id = $1::uuid AND tenant_id = $2::uuid`, id, tenantID)
+		tag, err := tx.Exec(ctx, `DELETE FROM hiring.app_offer_templates WHERE id = $3::uuid AND tenant_id = $1::uuid AND `+templateSeen, tenantID, actorID, id)
 		if err != nil {
 			return fmt.Errorf("appstore: delete offer template: %w", err)
 		}
@@ -119,7 +113,8 @@ const offerCols = `o.id::text, o.job_id::text, o.application_id::text, o.title, 
        COALESCE(to_char(o.start_date, 'YYYY-MM-DD'), ''),
        CASE WHEN o.status IN ('sent', 'viewed') AND o.expires_at < $NOW THEN 'expired' ELSE o.status END,
        o.expires_at, o.sent_at, o.viewed_at, o.signed_at, o.declined_at, o.decline_reason, o.signed_name, o.pdf_key <> '',
-       COALESCE(o.created_by::text, ''), o.created_at, o.updated_at, o.sequence, o.doc_hash, o.pdf_key, COALESCE(o.template_id::text, '')`
+       COALESCE(o.created_by::text, ''), o.created_at, o.updated_at, o.sequence, o.doc_hash, o.pdf_key, COALESCE(o.template_id::text, ''),
+       o.details, o.document, o.collaborator_ids::text[], o.sent_to`
 
 func offerSelect(nowParam string) string {
 	return replaceNow(offerCols, nowParam)
@@ -143,7 +138,7 @@ func scanOffer(row pgx.Row) (*applications.Offer, error) {
 	var o applications.Offer
 	if err := row.Scan(&o.ID, &o.JobID, &o.ApplicationID, &o.Title, &o.Body, &o.Compensation, &o.StartDate, &o.Status, &o.ExpiresAt,
 		&o.SentAt, &o.ViewedAt, &o.SignedAt, &o.DeclinedAt, &o.DeclineReason, &o.SignedName, &o.HasDocument, &o.CreatedBy, &o.CreatedAt,
-		&o.UpdatedAt, &o.Sequence, &o.DocHash, &o.PDFKey, &o.TemplateID); err != nil {
+		&o.UpdatedAt, &o.Sequence, &o.DocHash, &o.PDFKey, &o.TemplateID, &o.Details, &o.Document, &o.CollaboratorIDs, &o.SentTo); err != nil {
 		return nil, err
 	}
 	return &o, nil
@@ -241,10 +236,12 @@ func (s *Store) CreateOffer(ctx context.Context, tenantID, actorID string, o *ap
 		if err := expireStale(ctx, tx, tenantID, o.ApplicationID, time.Now().UTC()); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO hiring.app_offers (id, tenant_id, job_id, application_id, created_by, template_id, title, body, compensation, start_date, status)
+		_, err := tx.Exec(ctx, `INSERT INTO hiring.app_offers (id, tenant_id, job_id, application_id, created_by, template_id, title, body, compensation, start_date, status,
+                               details, document, collaborator_ids)
 VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, NULLIF($5, '')::uuid,
-        (SELECT id FROM hiring.app_offer_templates WHERE id = NULLIF($6, '')::uuid AND tenant_id = $2::uuid), $7, $8, $9, NULLIF($10, '')::date, 'draft')`,
-			o.ID, tenantID, o.JobID, o.ApplicationID, actorID, o.TemplateID, o.Title, o.Body, o.Compensation, o.StartDate)
+        (SELECT id FROM hiring.app_offer_templates WHERE id = NULLIF($6, '')::uuid AND tenant_id = $2::uuid), $7, $8, $9, NULLIF($10, '')::date, 'draft',
+        $11::jsonb, $12::jsonb, COALESCE($13::uuid[], '{}'))`,
+			o.ID, tenantID, o.JobID, o.ApplicationID, actorID, o.TemplateID, o.Title, o.Body, o.Compensation, o.StartDate, o.Details, o.Document, o.CollaboratorIDs)
 		if err != nil {
 			if mapPgError(err) == ErrConflict {
 				return applications.ErrOfferLive
@@ -259,9 +256,11 @@ VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, NULLIF($5, '')::uuid,
 // SaveDraft implements applications.OfferStore.
 func (s *Store) SaveDraft(ctx context.Context, tenantID, actorID string, o *applications.Offer, prevSeq int) error {
 	return s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE hiring.app_offers SET title = $5, body = $6, compensation = $7, start_date = NULLIF($8, '')::date, sequence = $9, updated_at = now()
+		tag, err := tx.Exec(ctx, `UPDATE hiring.app_offers SET title = $5, body = $6, compensation = $7, start_date = NULLIF($8, '')::date, sequence = $9, updated_at = now(),
+       details = $10::jsonb, document = $11::jsonb, collaborator_ids = COALESCE($12::uuid[], '{}'),
+       template_id = (SELECT id FROM hiring.app_offer_templates WHERE id = NULLIF($13, '')::uuid AND tenant_id = $2::uuid)
 WHERE id = $1::uuid AND tenant_id = $2::uuid AND job_id = $3::uuid AND status = 'draft' AND sequence = $4`,
-			o.ID, tenantID, o.JobID, prevSeq, o.Title, o.Body, o.Compensation, o.StartDate, o.Sequence)
+			o.ID, tenantID, o.JobID, prevSeq, o.Title, o.Body, o.Compensation, o.StartDate, o.Sequence, o.Details, o.Document, o.CollaboratorIDs, o.TemplateID)
 		if err != nil {
 			return fmt.Errorf("appstore: save offer: %w", err)
 		}
@@ -279,14 +278,38 @@ WHERE id = $1::uuid AND tenant_id = $2::uuid AND job_id = $3::uuid AND status = 
 	})
 }
 
+// DeleteDraft implements applications.OfferStore. Its audit trail goes with it.
+func (s *Store) DeleteDraft(ctx context.Context, tenantID, jobID, appID, id string) error {
+	return s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM hiring.app_offers
+WHERE id = $1::uuid AND tenant_id = $2::uuid AND job_id = $3::uuid AND application_id = $4::uuid AND status = 'draft'`, id, tenantID, jobID, appID)
+		if err != nil {
+			return fmt.Errorf("appstore: delete offer: %w", err)
+		}
+		if tag.RowsAffected() > 0 {
+			return nil
+		}
+		var exists bool
+		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM hiring.app_offers
+WHERE id = $1::uuid AND tenant_id = $2::uuid AND job_id = $3::uuid AND application_id = $4::uuid)`, id, tenantID, jobID, appID).Scan(&exists)
+		if err != nil {
+			return fmt.Errorf("appstore: find offer: %w", err)
+		}
+		if exists {
+			return applications.ErrOfferNotDraft
+		}
+		return ErrNotFound
+	})
+}
+
 // SendOffer implements applications.OfferStore.
 func (s *Store) SendOffer(ctx context.Context, tenantID, actorID string, o *applications.Offer, tokenHash string, msg *applications.NewMessage, now time.Time) error {
 	return s.inTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		var was string
-		err := tx.QueryRow(ctx, `UPDATE hiring.app_offers x SET status = 'sent', token_hash = $4, doc_hash = $5, expires_at = $6, sent_at = $7, sent_by = NULLIF($8, '')::uuid, updated_at = $7
+		var was, templateID string
+		err := tx.QueryRow(ctx, `UPDATE hiring.app_offers x SET status = 'sent', token_hash = $4, doc_hash = $5, expires_at = $6, sent_at = $7, sent_by = NULLIF($8, '')::uuid, updated_at = $7, sent_to = $9
 FROM (SELECT id, status FROM hiring.app_offers WHERE id = $1::uuid AND tenant_id = $2::uuid AND job_id = $3::uuid FOR UPDATE) old
-WHERE x.id = old.id AND x.status IN ('draft', 'sent', 'viewed') RETURNING old.status`,
-			o.ID, tenantID, o.JobID, tokenHash, o.DocHash, o.ExpiresAt, now, actorID).Scan(&was)
+WHERE x.id = old.id AND x.status IN ('draft', 'sent', 'viewed') RETURNING old.status, COALESCE(x.template_id::text, '')`,
+			o.ID, tenantID, o.JobID, tokenHash, o.DocHash, o.ExpiresAt, now, actorID, o.SentTo).Scan(&was, &templateID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			var exists bool
 			if qerr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM hiring.app_offers WHERE id = $1::uuid AND tenant_id = $2::uuid)`, o.ID, tenantID).Scan(&exists); qerr != nil || !exists {
@@ -296,6 +319,11 @@ WHERE x.id = old.id AND x.status IN ('draft', 'sent', 'viewed') RETURNING old.st
 		}
 		if err != nil {
 			return fmt.Errorf("appstore: send offer: %w", mapPgError(err))
+		}
+		if was == applications.OfferDraft && templateID != "" {
+			if _, err = tx.Exec(ctx, `UPDATE hiring.app_offer_templates SET uses = uses + 1, last_used_at = $3 WHERE id = $1::uuid AND tenant_id = $2::uuid`, templateID, tenantID, now); err != nil {
+				return fmt.Errorf("appstore: count the use of an offer template: %w", err)
+			}
 		}
 		if _, err = tx.Exec(ctx, `INSERT INTO hiring.app_offer_links (token_hash, tenant_id) VALUES ($1, $2::uuid) ON CONFLICT (token_hash) DO NOTHING`, tokenHash, tenantID); err != nil {
 			return fmt.Errorf("appstore: index offer link: %w", mapPgError(err))
@@ -445,7 +473,8 @@ func (s *Store) ViewOffer(ctx context.Context, tenantID, tokenHash string, m app
 
 const lockOfferSQL = `
 SELECT o.id::text, o.job_id::text, o.application_id::text, o.status, o.expires_at, o.title, o.body, o.compensation,
-       COALESCE(to_char(o.start_date, 'YYYY-MM-DD'), ''), o.doc_hash, COALESCE(o.sent_by::text, ''), a.status
+       COALESCE(to_char(o.start_date, 'YYYY-MM-DD'), ''), o.doc_hash, COALESCE(o.sent_by::text, ''), a.status,
+       o.details, o.document
 FROM hiring.app_offers o JOIN hiring.applications a ON a.id = o.application_id
 WHERE o.tenant_id = $1::uuid AND o.token_hash = $2 AND $2 <> '' FOR UPDATE OF o, a`
 
@@ -459,7 +488,7 @@ func (s *Store) SignOffer(ctx context.Context, tenantID string, r *applications.
 			expires                                       *time.Time
 		)
 		err := tx.QueryRow(ctx, lockOfferSQL, tenantID, r.TokenHash).Scan(&out.ID, &out.JobID, &out.ApplicationID, &status, &expires, &out.Title,
-			&out.Body, &out.Compensation, &startDate, &docHash, &sentBy, &appStatus)
+			&out.Body, &out.Compensation, &startDate, &docHash, &sentBy, &appStatus, &out.Details, &out.Document)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -480,7 +509,11 @@ func (s *Store) SignOffer(ctx context.Context, tenantID string, r *applications.
 			return applications.ErrOfferClosed
 		}
 		// The terms must be exactly what was sent.
-		if applications.OfferDocHash(out.Title, out.Body, out.Compensation, startDate) != docHash {
+		terms, err := out.TermsHash()
+		if err != nil {
+			return err
+		}
+		if terms != docHash {
 			return applications.ErrOfferUnavailable
 		}
 		// The application must still be in review: it may have been decided or withdrawn since the offer went out.

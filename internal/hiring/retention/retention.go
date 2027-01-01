@@ -31,6 +31,11 @@ type Due struct {
 	JobCode  string
 	JobTitle string
 	FileIDs  []string
+	// FileJobIDs is, for each of FileIDs, the job the file was uploaded to, which is part of where it is kept. It
+	// differs from JobID for an application moved to another job. Empty means JobID for every file.
+	FileJobIDs []string
+	// Deleted is true when the team deleted the application, rather than its retention period ending.
+	Deleted bool
 	// Keys are other objects of the application in the bucket: the signed offer documents.
 	Keys []string
 }
@@ -205,8 +210,12 @@ func (w *Sweeper) labels(ctx context.Context, tid string, list []Due) (map[strin
 // delete removes the files first. A file that is already gone is fine; a file that cannot be removed stops the
 // deletion of this application, so no row ever outlives the pointer needed to find its object.
 func (w *Sweeper) delete(ctx context.Context, tid string, d Due, now time.Time) error {
-	for _, id := range d.FileIDs {
-		for _, key := range []string{uploads.StagingKey(tid, d.JobID, id), uploads.FinalKey(tid, d.JobID, id)} {
+	for i, id := range d.FileIDs {
+		job := d.JobID
+		if i < len(d.FileJobIDs) && d.FileJobIDs[i] != "" {
+			job = d.FileJobIDs[i]
+		}
+		for _, key := range []string{uploads.StagingKey(tid, job, id), uploads.FinalKey(tid, job, id)} {
 			if err := w.Storage.Delete(ctx, key); err != nil {
 				return fmt.Errorf("remove file %s: %w", id, err)
 			}

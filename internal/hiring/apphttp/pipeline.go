@@ -1,6 +1,8 @@
 package apphttp
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -52,6 +54,10 @@ type (
 	ActivityEnvelope struct {
 		Data applications.ActivityPage `json:"data"`
 	}
+	// AssigneesEnvelope is the ids of the people looking after an application.
+	AssigneesEnvelope struct {
+		Data []string `json:"data"`
+	}
 	// ReasonsEnvelope is the disqualification reasons.
 	ReasonsEnvelope struct {
 		Data []applications.Reason `json:"data"`
@@ -75,6 +81,7 @@ func (h *Handler) registerPipelineJobRoutes(r chi.Router) {
 	r.Put("/applications/{app_id}/follow", h.follow)
 	r.Delete("/applications/{app_id}/follow", h.unfollow)
 	r.Get("/applications/{app_id}/activity", h.activity)
+	r.Put("/applications/{app_id}/assignees", h.setAssignees)
 }
 
 // registerPipelineCompanyRoutes mounts the company-level pipeline routes. r is the router of /hiring.
@@ -267,12 +274,17 @@ type MoveStageRequest struct {
 	Note   string `json:"note,omitempty"`
 	// Message is emailed to the candidate when the move is to Hired or Disqualified, instead of the standard email.
 	Message *MessageRequest `json:"message,omitempty"`
+	// Notify false sends the candidate no email about it, not even the standard one. Leave the message out with it.
+	Notify *bool `json:"notify,omitempty"`
+	// KeepEmail, when the move undoes a decision, lets the email about it go out if it is still waiting. Without it
+	// that email is cancelled.
+	KeepEmail bool `json:"keep_email,omitempty"`
 }
 
 // moveStage godoc
 //
 //	@Summary		Move an application to a stage
-//	@Description	To an open stage, a received application becomes in_review (unless the stage is Applied). To Hired or Disqualified the application is decided: it ends, its retention clock starts and the candidate is emailed unless the company turned that off. Disqualified needs a reason. A flagged application is moved only after its review; a decided one never moves.
+//	@Description	To an open stage, a received application becomes in_review (unless the stage is Applied). To Hired or Disqualified the application is decided: it ends, its retention clock starts and the candidate is emailed unless the company turned that off. Disqualified needs a reason. A flagged application is moved only after its review. A move out of Disqualified, or out of Hired, reopens the application: its decision, reason and reapply block are undone, it gets back the deletion date it had, and an email about the decision that has not gone out is cancelled unless `keep_email` is true. Out of Hired needs job.manage_any or to have hired them in the last 15 minutes; only the latter can go straight to Disqualified. Withdrawn applications never move.
 //	@Tags			jobs
 //	@Accept			json
 //	@Produce		json
@@ -295,7 +307,8 @@ func (h *Handler) moveStage(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	out, err := svc.MoveStage(r.Context(), c, jobID(r), appID(r), applications.MoveInput{StageID: req.StageID, Reason: req.Reason, Note: req.Note, Message: req.Message.input()})
+	out, err := svc.MoveStage(r.Context(), c, jobID(r), appID(r), applications.MoveInput{StageID: req.StageID, Reason: req.Reason, Note: req.Note, Message: req.Message.input(),
+		Notify: req.Notify, KeepEmail: req.KeepEmail})
 	finish(w, r, http.StatusOK, out, err)
 }
 
@@ -307,6 +320,8 @@ type BulkMoveStageRequest struct {
 	Note           string   `json:"note,omitempty"`
 	// Message is emailed to each candidate (placeholders are filled for each) when the stage is Hired or Disqualified.
 	Message *MessageRequest `json:"message,omitempty"`
+	// Notify false sends the candidate no email about it, not even the standard one. Leave the message out with it.
+	Notify *bool `json:"notify,omitempty"`
 }
 
 // bulkMoveStage godoc
@@ -475,6 +490,52 @@ func (h *Handler) setTags(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := svc.SetTags(r.Context(), c, jobID(r), appID(r), req.TagIDs)
 	finish(w, r, http.StatusOK, out, err)
+}
+
+// AssigneesRequest lists who looks after an application.
+type AssigneesRequest struct {
+	UserIDs []string `json:"user_ids"`
+}
+
+// setAssignees godoc
+//
+//	@Summary		Set who looks after an application
+//	@Description	Replaces the list; an empty one clears it. At most 20 people of the company. It gives nobody access they do not have. Returns the ids, longest there first. Needs to be the job's creator, a hiring manager or recruiter on it, or job.manage_any.
+//	@Tags			jobs
+//	@Accept			json
+//	@Produce		json
+//	@Security		SessionCookie
+//	@Param			id		path		string						true	"Job id"
+//	@Param			app_id	path		string						true	"Application id"
+//	@Param			body	body		apphttp.AssigneesRequest	true	"People"
+//	@Success		200		{object}	apphttp.AssigneesEnvelope
+//	@Failure		400		{object}	apidoc.ErrorEnvelope
+//	@Failure		403		{object}	apidoc.ErrorEnvelope
+//	@Failure		404		{object}	apidoc.ErrorEnvelope
+//	@Router			/jobs/{id}/applications/{app_id}/assignees [put]
+func (h *Handler) setAssignees(w http.ResponseWriter, r *http.Request) {
+	svc, c, ok := h.appScope(w, r)
+	if !ok {
+		return
+	}
+	var req AssigneesRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	out, err := svc.SetAssignees(r.Context(), c, jobID(r), appID(r), req.UserIDs, h.inCompany(r, c))
+	finish(w, r, http.StatusOK, out, err)
+}
+
+// inCompany looks up whether a user is one of the caller's company's people.
+func (h *Handler) inCompany(r *http.Request, c applications.Caller) applications.InCompany {
+	_, reg, _ := h.Identify(r.Context())
+	return func(ctx context.Context, userID string) (bool, error) {
+		p, err := h.Callers.ResolveCaller(ctx, userID, reg)
+		if errors.Is(err, ErrNoOrganization) {
+			return false, nil
+		}
+		return err == nil && p.OrgID == c.OrgID, err
+	}
 }
 
 // follow godoc

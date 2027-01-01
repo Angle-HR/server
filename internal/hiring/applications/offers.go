@@ -95,6 +95,14 @@ type Offer struct {
 	DeclinedAt    *time.Time `json:"declined_at,omitempty"`
 	DeclineReason string     `json:"decline_reason,omitempty"`
 	SignedName    string     `json:"signed_name,omitempty"`
+	// Details are the terms as they were entered. Left out for an offer made without them.
+	Details *OfferDetails `json:"details,omitempty"`
+	// Document is the contract, or null until it is set up. An offer of words alone shows them as one without fields.
+	Document *OfferDocument `json:"document"`
+	// CollaboratorIDs are the people working on the offer. It gives them no access.
+	CollaboratorIDs []string `json:"collaborator_ids"`
+	// SentTo is the address the offer was last sent to.
+	SentTo string `json:"sent_to,omitempty"`
 	// HasDocument is true once the signed document exists.
 	HasDocument bool      `json:"has_document"`
 	CreatedBy   string    `json:"created_by,omitempty"`
@@ -109,10 +117,26 @@ type Offer struct {
 
 // OfferTemplate is a reusable offer letter.
 type OfferTemplate struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Body      string    `json:"body"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Body string `json:"body"`
+	// Visibility is VisibleToMe or VisibleToEveryone.
+	Visibility string `json:"visibility"`
+	// OwnerID is who made it, and OwnerName their name when it is known.
+	OwnerID   string `json:"owner_id,omitempty"`
+	OwnerName string `json:"owner_name,omitempty"`
+	// Uses is how many offers made from it were sent, and LastUsedAt when the last one was.
+	Uses       int        `json:"uses"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
+}
+
+// OfferTemplateInput is what a person saves as an offer template.
+type OfferTemplateInput struct {
+	Name, Body string
+	// Visibility, when nil, is left as it is; a new template is then for everyone.
+	Visibility *string
 }
 
 // OfferEvent is one entry of an offer's audit trail.
@@ -167,13 +191,14 @@ type SignRecord struct {
 	Confirmation *NewMessage
 }
 
-// OfferStore keeps offers.
+// OfferStore keeps offers. A template that is somebody else's own does not exist for actorID: it is not listed, read,
+// changed or deleted.
 type OfferStore interface {
-	OfferTemplates(ctx context.Context, tenantID string) ([]OfferTemplate, error)
-	OfferTemplate(ctx context.Context, tenantID, id string) (*OfferTemplate, error)
-	CreateOfferTemplate(ctx context.Context, tenantID, actorID, name, body string) (*OfferTemplate, error)
-	UpdateOfferTemplate(ctx context.Context, tenantID, id, name, body string) (*OfferTemplate, error)
-	DeleteOfferTemplate(ctx context.Context, tenantID, id string) error
+	OfferTemplates(ctx context.Context, tenantID, actorID string) ([]OfferTemplate, error)
+	OfferTemplate(ctx context.Context, tenantID, actorID, id string) (*OfferTemplate, error)
+	CreateOfferTemplate(ctx context.Context, tenantID, actorID string, in OfferTemplateInput) (*OfferTemplate, error)
+	UpdateOfferTemplate(ctx context.Context, tenantID, actorID, id string, in OfferTemplateInput) (*OfferTemplate, error)
+	DeleteOfferTemplate(ctx context.Context, tenantID, actorID, id string) error
 
 	Offers(ctx context.Context, tenantID, jobID, appID string, now time.Time) ([]Offer, error)
 	Offer(ctx context.Context, tenantID, jobID, appID, id string, now time.Time) (*Offer, error)
@@ -181,6 +206,8 @@ type OfferStore interface {
 	CreateOffer(ctx context.Context, tenantID, actorID string, o *Offer) error
 	// SaveDraft replaces a draft that is still at prevSeq (ErrStale otherwise); ErrOfferNotDraft for any other status.
 	SaveDraft(ctx context.Context, tenantID, actorID string, o *Offer, prevSeq int) error
+	// DeleteDraft removes a draft; ErrOfferNotDraft for any other status.
+	DeleteDraft(ctx context.Context, tenantID, jobID, appID, id string) error
 	// SendOffer makes the offer sent with a new link (replacing any earlier one), writes the message that carries
 	// the link, and the audit entry. Allowed from draft, sent and viewed.
 	SendOffer(ctx context.Context, tenantID, actorID string, o *Offer, tokenHash string, msg *NewMessage, now time.Time) error
@@ -274,6 +301,24 @@ func OfferDocHash(title, body, compensation, startDate string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// TermsHash is the hash of everything the candidate signs: OfferDocHash, and with a contract or details those too.
+func (o *Offer) TermsHash() (string, error) {
+	words := OfferDocHash(o.Title, o.Body, o.Compensation, o.StartDate)
+	if o.Document == nil && o.Details == nil {
+		return words, nil
+	}
+	raw, err := json.Marshal(struct {
+		Words    string         `json:"words"`
+		Details  *OfferDetails  `json:"details"`
+		Document *OfferDocument `json:"document"`
+	}{words, o.Details, o.Document})
+	if err != nil {
+		return "", fmt.Errorf("applications: hash the offer: %w", err)
+	}
+	h := sha256.Sum256(raw)
+	return hex.EncodeToString(h[:]), nil
+}
+
 // ConsentHash is the SHA-256 of the consent text with its version.
 func ConsentHash() string {
 	h := sha256.Sum256([]byte(ConsentVersion + "\n" + ConsentText))
@@ -282,8 +327,10 @@ func ConsentHash() string {
 
 // ---- placeholders ----
 
-// OfferPlaceholders may be used in an offer letter.
-var OfferPlaceholders = []string{"candidate_name", "job_title", "company", "sender_name", "start_date", "compensation"}
+// OfferPlaceholders may be used in an offer letter or template. The service knows the value of all but the last two,
+// which the web app fills in when a template is picked.
+var OfferPlaceholders = []string{"candidate_name", "full_name", "job_title", "company", "company_name", "sender_name", "start_date",
+	"compensation", "contract_type", "company_address"}
 
 func checkOfferPlaceholders(field, text string) error {
 	for _, m := range placeholderRe.FindAllStringSubmatch(text, -1) {
@@ -326,11 +373,59 @@ func (s *Service) OfferTemplates(ctx context.Context, c Caller) ([]OfferTemplate
 	if err = s.offerTemplatesAllowed(c, false); err != nil {
 		return nil, err
 	}
-	return o.OfferTemplates(ctx, c.OrgID)
+	list, err := o.OfferTemplates(ctx, c.OrgID, c.UserID)
+	if err != nil {
+		return nil, err
+	}
+	s.nameOwners(ctx, c, list)
+	return list, nil
+}
+
+// nameOwners fills in who made each template. A name that cannot be found is left out.
+func (s *Service) nameOwners(ctx context.Context, c Caller, list []OfferTemplate) {
+	ids := []string{}
+	for i := range list {
+		if id := list[i].OwnerID; id != "" && !contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	if s.Names == nil || len(ids) == 0 {
+		return
+	}
+	names, err := s.Names.Names(ctx, c.Region, ids)
+	if err != nil {
+		return
+	}
+	for i := range list {
+		list[i].OwnerName = names[list[i].OwnerID]
+	}
+}
+
+func (s *Service) namedTemplate(ctx context.Context, c Caller, t *OfferTemplate, err error) (*OfferTemplate, error) {
+	if err != nil {
+		return nil, err
+	}
+	one := []OfferTemplate{*t}
+	s.nameOwners(ctx, c, one)
+	return &one[0], nil
+}
+
+func cleanOfferTemplate(in OfferTemplateInput) (OfferTemplateInput, error) {
+	var err error
+	if in.Name, err = cleanName(in.Name, MaxTemplateName, "name"); err != nil {
+		return in, err
+	}
+	if in.Body, err = cleanOfferText("body", in.Body, MaxOfferBody, true); err != nil {
+		return in, err
+	}
+	if in.Visibility != nil && *in.Visibility != VisibleToMe && *in.Visibility != VisibleToEveryone {
+		return in, invalid("visibility", "visibility must be me or everyone")
+	}
+	return in, nil
 }
 
 // CreateOfferTemplate adds a template. Needs job.manage_any.
-func (s *Service) CreateOfferTemplate(ctx context.Context, c Caller, name, body string) (*OfferTemplate, error) {
+func (s *Service) CreateOfferTemplate(ctx context.Context, c Caller, in OfferTemplateInput) (*OfferTemplate, error) {
 	o, err := s.offers()
 	if err != nil {
 		return nil, err
@@ -338,22 +433,19 @@ func (s *Service) CreateOfferTemplate(ctx context.Context, c Caller, name, body 
 	if err = s.offerTemplatesAllowed(c, true); err != nil {
 		return nil, err
 	}
-	n, err := cleanName(name, MaxTemplateName, "name")
-	if err != nil {
+	if in, err = cleanOfferTemplate(in); err != nil {
 		return nil, err
 	}
-	b, err := cleanOfferText("body", body, MaxOfferBody, true)
-	if err != nil {
-		return nil, err
-	}
-	if list, lerr := o.OfferTemplates(ctx, c.OrgID); lerr == nil && len(list) >= MaxOfferTemplates {
+	if list, lerr := o.OfferTemplates(ctx, c.OrgID, c.UserID); lerr == nil && len(list) >= MaxOfferTemplates {
 		return nil, invalid("name", fmt.Sprintf("a company can have at most %d offer templates", MaxOfferTemplates))
 	}
-	return o.CreateOfferTemplate(ctx, c.OrgID, c.UserID, n, b)
+	t, err := o.CreateOfferTemplate(ctx, c.OrgID, c.UserID, in)
+	return s.namedTemplate(ctx, c, t, err)
 }
 
-// UpdateOfferTemplate replaces a template.
-func (s *Service) UpdateOfferTemplate(ctx context.Context, c Caller, id, name, body string) (*OfferTemplate, error) {
+// UpdateOfferTemplate replaces a template's name and body, and its visibility when it is given. Only the person who made
+// it can keep it to themselves.
+func (s *Service) UpdateOfferTemplate(ctx context.Context, c Caller, id string, in OfferTemplateInput) (*OfferTemplate, error) {
 	o, err := s.offers()
 	if err != nil {
 		return nil, err
@@ -364,15 +456,20 @@ func (s *Service) UpdateOfferTemplate(ctx context.Context, c Caller, id, name, b
 	if !formschema.IsUUID(id) {
 		return nil, ErrNotFound
 	}
-	n, err := cleanName(name, MaxTemplateName, "name")
-	if err != nil {
+	if in, err = cleanOfferTemplate(in); err != nil {
 		return nil, err
 	}
-	b, err := cleanOfferText("body", body, MaxOfferBody, true)
-	if err != nil {
-		return nil, err
+	if in.Visibility != nil && *in.Visibility == VisibleToMe {
+		t, terr := o.OfferTemplate(ctx, c.OrgID, c.UserID, id)
+		if terr != nil {
+			return nil, terr
+		}
+		if t.OwnerID == "" || t.OwnerID != c.UserID {
+			return nil, invalid("visibility", "only the person who made this template can keep it to themselves")
+		}
 	}
-	return o.UpdateOfferTemplate(ctx, c.OrgID, id, n, b)
+	t, err := o.UpdateOfferTemplate(ctx, c.OrgID, c.UserID, id, in)
+	return s.namedTemplate(ctx, c, t, err)
 }
 
 // DeleteOfferTemplate removes a template; offers already made keep their text.
@@ -387,7 +484,7 @@ func (s *Service) DeleteOfferTemplate(ctx context.Context, c Caller, id string) 
 	if !formschema.IsUUID(id) {
 		return ErrNotFound
 	}
-	return o.DeleteOfferTemplate(ctx, c.OrgID, id)
+	return o.DeleteOfferTemplate(ctx, c.OrgID, c.UserID, id)
 }
 
 // ---- offers (company side) ----
@@ -399,6 +496,10 @@ type OfferInput struct {
 	Body         string // the letter; overrides the template's
 	Compensation string
 	StartDate    string // YYYY-MM-DD
+	Details      *OfferDetails
+	// Document is the contract. Its words are the offer's, whatever Body says.
+	Document        *OfferDocument
+	CollaboratorIDs []string
 	// Send sends the offer to the candidate right away, valid for ExpiresInDays (7 by default, 30 at most).
 	Send          bool
 	ExpiresInDays int
@@ -410,7 +511,15 @@ type OfferPatch struct {
 	Body         *string
 	Compensation *string
 	StartDate    *string
+	Details      *OfferDetails
+	// Document replaces the contract. With ClearDocument it is taken off instead.
+	Document        *OfferDocument
+	ClearDocument   bool
+	CollaboratorIDs *[]string
 }
+
+// InCompany reports whether a user is one of the caller's company's people.
+type InCompany func(ctx context.Context, userID string) (bool, error)
 
 func (s *Service) offerDecider(ctx context.Context, c Caller, jobID, appID string) (OfferStore, error) {
 	o, err := s.offers()
@@ -439,31 +548,51 @@ func (s *Service) senderName(ctx context.Context, c Caller) string {
 	return "the hiring team"
 }
 
-func cleanStartDate(v string) (string, error) {
+func cleanStartDate(field, v string) (string, error) {
 	v = strings.TrimSpace(v)
 	if v == "" {
 		return "", nil
 	}
 	if _, err := time.Parse("2006-01-02", v); err != nil {
-		return "", invalid("start_date", "enter a date as YYYY-MM-DD")
+		return "", invalid(field, "enter a date as YYYY-MM-DD")
 	}
 	return v, nil
 }
 
-// renderOffer fills the placeholders of an offer's text.
-func (s *Service) renderOffer(ctx context.Context, c Caller, st *ChangeState, text, compensation, startDate string) string {
+// offerValues are what the placeholders of an offer stand for. One without a value is there, and empty.
+func (s *Service) offerValues(ctx context.Context, c Caller, st *ChangeState, o *Offer) map[string]string {
 	when := ""
-	if startDate != "" {
-		if t, err := time.Parse("2006-01-02", startDate); err == nil {
+	if o.StartDate != "" {
+		if t, err := time.Parse("2006-01-02", o.StartDate); err == nil {
 			when = t.Format("2 January 2006")
 		}
 	}
-	return Render(text, map[string]string{"candidate_name": st.Name, "job_title": st.JobTitle, "company": st.Company,
-		"sender_name": s.senderName(ctx, c), "start_date": when, "compensation": compensation})
+	return map[string]string{"candidate_name": st.Name, "full_name": st.Name, "job_title": st.JobTitle, "company": st.Company,
+		"company_name": st.Company, "sender_name": s.senderName(ctx, c), "start_date": when, "compensation": o.Compensation}
 }
 
-// CreateOffer makes a draft offer for an application that is in review, and sends it when asked.
-func (s *Service) CreateOffer(ctx context.Context, c Caller, jobID, appID string, in OfferInput) (*Offer, error) {
+// renderOffer fills the placeholders of an offer's title or letter. One the service has no value for (the company's
+// address) stays, to be seen and filled in.
+func renderOffer(text string, vals map[string]string) string {
+	return placeholderRe.ReplaceAllStringFunc(text, func(m string) string {
+		if v, ok := vals[placeholderRe.FindStringSubmatch(m)[1]]; ok {
+			return v
+		}
+		return m
+	})
+}
+
+func offerTitle(title string, vals map[string]string) (string, error) {
+	t, err := cleanOfferText("title", strings.Join(strings.Fields(title), " "), MaxOfferTitle, true)
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(strings.Fields(renderOffer(t, vals)), " "), nil
+}
+
+// CreateOffer makes a draft offer for an application that is in review, and sends it when asked. A draft can be without
+// words: its contract is set up later.
+func (s *Service) CreateOffer(ctx context.Context, c Caller, jobID, appID string, in OfferInput, inCompany InCompany) (*Offer, error) {
 	os, err := s.offerDecider(ctx, c, jobID, appID)
 	if err != nil {
 		return nil, err
@@ -475,53 +604,79 @@ func (s *Service) CreateOffer(ctx context.Context, c Caller, jobID, appID string
 	if st.Status != StatusInReview {
 		return nil, ErrInvalidTransition // an offer is made to a candidate in review: not received, flagged or decided
 	}
-	comp, err := cleanOfferText("compensation", in.Compensation, MaxOfferCompens, false)
-	if err != nil {
+	o := &Offer{ID: uuid.NewString(), JobID: jobID, ApplicationID: appID, Status: OfferDraft, CreatedBy: c.UserID, TemplateID: in.TemplateID}
+	if in.Details != nil {
+		if o.Details, err = cleanDetails(in.Details); err != nil {
+			return nil, err
+		}
+		// The offer's own pay and start date follow the details when they are not given.
+		if strings.TrimSpace(in.Compensation) == "" {
+			in.Compensation = o.Details.payText()
+		}
+		if strings.TrimSpace(in.StartDate) == "" {
+			in.StartDate = o.Details.StartDate
+		}
+	}
+	if o.Compensation, err = cleanOfferText("compensation", in.Compensation, MaxOfferCompens, false); err != nil {
 		return nil, err
 	}
-	start, err := cleanStartDate(in.StartDate)
-	if err != nil {
+	if o.StartDate, err = cleanStartDate("start_date", in.StartDate); err != nil {
 		return nil, err
 	}
-	body := in.Body
-	if strings.TrimSpace(body) == "" && in.TemplateID != "" {
-		if !formschema.IsUUID(in.TemplateID) {
-			return nil, invalid("template_id", "unknown template")
-		}
-		t, terr := os.OfferTemplate(ctx, c.OrgID, in.TemplateID)
-		if errors.Is(terr, ErrNotFound) {
-			return nil, invalid("template_id", "unknown template")
-		}
-		if terr != nil {
-			return nil, terr
-		}
-		body = t.Body
-	}
-	body, err = cleanOfferText("body", body, MaxOfferBody, true)
-	if err != nil {
+	if o.CollaboratorIDs, err = cleanCollaborators(ctx, in.CollaboratorIDs, nil, inCompany); err != nil {
 		return nil, err
 	}
-	title := strings.Join(strings.Fields(in.Title), " ")
-	if title == "" {
+	vals := s.offerValues(ctx, c, st, o)
+	if in.Document != nil {
+		if err = o.setDocument(in.Document, vals); err != nil {
+			return nil, err
+		}
+	} else {
+		body := in.Body
+		if strings.TrimSpace(body) == "" && in.TemplateID != "" {
+			if !formschema.IsUUID(in.TemplateID) {
+				return nil, invalid("template_id", "unknown template")
+			}
+			t, terr := os.OfferTemplate(ctx, c.OrgID, c.UserID, in.TemplateID)
+			if errors.Is(terr, ErrNotFound) {
+				return nil, invalid("template_id", "unknown template")
+			}
+			if terr != nil {
+				return nil, terr
+			}
+			body = t.Body
+		}
+		if body, err = cleanOfferText("body", body, MaxOfferBody, in.Send); err != nil {
+			return nil, err
+		}
+		o.Body = renderOffer(body, vals)
+	}
+	title := in.Title
+	if strings.TrimSpace(title) == "" {
 		title = "Offer of employment: {{job_title}}"
 	}
-	if title, err = cleanOfferText("title", title, MaxOfferTitle, true); err != nil {
+	if o.Title, err = offerTitle(title, vals); err != nil {
 		return nil, err
 	}
-	o := &Offer{ID: uuid.NewString(), JobID: jobID, ApplicationID: appID, Status: OfferDraft, CreatedBy: c.UserID, TemplateID: in.TemplateID,
-		Title: strings.Join(strings.Fields(s.renderOffer(ctx, c, st, title, comp, start)), " "),
-		Body:  s.renderOffer(ctx, c, st, body, comp, start), Compensation: comp, StartDate: start}
+	if in.Send { // refused before anything is saved, not after
+		if err = o.sendable(); err != nil {
+			return nil, err
+		}
+		if _, err = offerDays(in.ExpiresInDays); err != nil {
+			return nil, err
+		}
+	}
 	if err = os.CreateOffer(ctx, c.OrgID, c.UserID, o); err != nil {
 		return nil, err
 	}
 	if in.Send {
-		return s.sendOffer(ctx, c, os, st, o, in.ExpiresInDays)
+		return s.sendOffer(ctx, c, os, st, o, OfferSend{ExpiresInDays: in.ExpiresInDays})
 	}
 	return o, nil
 }
 
 // UpdateOffer changes a draft.
-func (s *Service) UpdateOffer(ctx context.Context, c Caller, jobID, appID, id string, p OfferPatch) (*Offer, error) {
+func (s *Service) UpdateOffer(ctx context.Context, c Caller, jobID, appID, id string, p OfferPatch, inCompany InCompany) (*Offer, error) {
 	os, err := s.offerDecider(ctx, c, jobID, appID)
 	if err != nil {
 		return nil, err
@@ -547,23 +702,47 @@ func (s *Service) UpdateOffer(ctx context.Context, c Caller, jobID, appID, id st
 		}
 	}
 	if p.StartDate != nil {
-		if o.StartDate, err = cleanStartDate(*p.StartDate); err != nil {
+		if o.StartDate, err = cleanStartDate("start_date", *p.StartDate); err != nil {
 			return nil, err
 		}
 	}
-	if p.Title != nil {
-		t, terr := cleanOfferText("title", strings.Join(strings.Fields(*p.Title), " "), MaxOfferTitle, true)
-		if terr != nil {
-			return nil, terr
+	if p.Details != nil {
+		if o.Details, err = cleanDetails(p.Details); err != nil {
+			return nil, err
 		}
-		o.Title = strings.Join(strings.Fields(s.renderOffer(ctx, c, st, t, o.Compensation, o.StartDate)), " ")
 	}
-	if p.Body != nil {
-		b, berr := cleanOfferText("body", *p.Body, MaxOfferBody, true)
+	if p.CollaboratorIDs != nil {
+		if o.CollaboratorIDs, err = cleanCollaborators(ctx, *p.CollaboratorIDs, o.CollaboratorIDs, inCompany); err != nil {
+			return nil, err
+		}
+	}
+	vals := s.offerValues(ctx, c, st, o)
+	if p.Title != nil {
+		if o.Title, err = offerTitle(*p.Title, vals); err != nil {
+			return nil, err
+		}
+	}
+	if p.ClearDocument {
+		o.Document, o.Body, o.TemplateID = nil, "", ""
+	}
+	switch {
+	case p.Document != nil:
+		if err = o.setDocument(p.Document, vals); err != nil {
+			return nil, err
+		}
+	case p.Body != nil:
+		b, berr := cleanOfferText("body", *p.Body, MaxOfferBody, false)
 		if berr != nil {
 			return nil, berr
 		}
-		o.Body = s.renderOffer(ctx, c, st, b, o.Compensation, o.StartDate)
+		o.Body = renderOffer(b, vals)
+		if o.Document != nil {
+			o.Document.Body = o.Body
+		}
+	case o.Document != nil: // the pay or the date may be what it was waiting for
+		if err = o.setDocument(o.Document, vals); err != nil {
+			return nil, err
+		}
 	}
 	o.Sequence++
 	if err = os.SaveDraft(ctx, c.OrgID, c.UserID, o, prev); err != nil {
@@ -572,8 +751,28 @@ func (s *Service) UpdateOffer(ctx context.Context, c Caller, jobID, appID, id st
 	return o, nil
 }
 
+// DeleteDraft throws a draft away. An offer that was sent is withdrawn instead, and kept.
+func (s *Service) DeleteDraft(ctx context.Context, c Caller, jobID, appID, id string) error {
+	os, err := s.offerDecider(ctx, c, jobID, appID)
+	if err != nil {
+		return err
+	}
+	if !formschema.IsUUID(id) {
+		return ErrNotFound
+	}
+	return os.DeleteDraft(ctx, c.OrgID, jobID, appID, id)
+}
+
+// OfferSend is how an offer goes out.
+type OfferSend struct {
+	// ExpiresInDays is how long the link works: DefaultOfferDays when 0.
+	ExpiresInDays int
+	// Email is the message that carries the link, written by a person; nil for the standard one.
+	Email *MessageInput
+}
+
 // SendOffer sends a draft, or sends a sent offer again with a new link (the earlier link stops working).
-func (s *Service) SendOffer(ctx context.Context, c Caller, jobID, appID, id string, expiresInDays int) (*Offer, error) {
+func (s *Service) SendOffer(ctx context.Context, c Caller, jobID, appID, id string, in OfferSend) (*Offer, error) {
 	os, err := s.offerDecider(ctx, c, jobID, appID)
 	if err != nil {
 		return nil, err
@@ -592,18 +791,29 @@ func (s *Service) SendOffer(ctx context.Context, c Caller, jobID, appID, id stri
 	if st.Status != StatusInReview {
 		return nil, ErrInvalidTransition
 	}
-	return s.sendOffer(ctx, c, os, st, o, expiresInDays)
+	return s.sendOffer(ctx, c, os, st, o, in)
 }
 
-func (s *Service) sendOffer(ctx context.Context, c Caller, os OfferStore, st *ChangeState, o *Offer, days int) (*Offer, error) {
+func offerDays(days int) (int, error) {
+	if days == 0 {
+		return DefaultOfferDays, nil
+	}
+	if days < 1 || days > MaxOfferDays {
+		return 0, invalid("expires_in_days", fmt.Sprintf("choose between 1 and %d days", MaxOfferDays))
+	}
+	return days, nil
+}
+
+func (s *Service) sendOffer(ctx context.Context, c Caller, os OfferStore, st *ChangeState, o *Offer, in OfferSend) (*Offer, error) {
 	if o.Status != OfferDraft && o.Status != OfferSent && o.Status != OfferViewed {
 		return nil, ErrOfferClosed
 	}
-	if days == 0 {
-		days = DefaultOfferDays
+	if err := o.sendable(); err != nil {
+		return nil, err
 	}
-	if days < 1 || days > MaxOfferDays {
-		return nil, invalid("expires_in_days", fmt.Sprintf("choose between 1 and %d days", MaxOfferDays))
+	days, err := offerDays(in.ExpiresInDays)
+	if err != nil {
+		return nil, err
 	}
 	now := s.now().UTC()
 	exp := now.AddDate(0, 0, days)
@@ -611,18 +821,19 @@ func (s *Service) sendOffer(ctx context.Context, c Caller, os OfferStore, st *Ch
 	if err != nil {
 		return nil, err
 	}
-	o.ExpiresAt, o.DocHash = &exp, OfferDocHash(o.Title, o.Body, o.Compensation, o.StartDate)
-	body := fmt.Sprintf("Hi %s,\n\nGood news: %s would like to offer you the %s role. You can read the offer and answer it here until %s:\n\n{{offer_link}}\n\nIf you were not expecting this email, you can ignore it.",
-		st.Name, st.Company, st.JobTitle, exp.Format("2 January 2006"))
-	msg := &NewMessage{JobID: o.JobID, AppID: o.ApplicationID, SenderID: c.UserID, Subject: "Your offer for " + st.JobTitle, Body: body,
-		Company: st.Company, JobTitle: st.JobTitle, Secret: token, Status: MsgQueued, ScheduledAt: now}
-	if m, merr := s.messages(); merr == nil {
-		msg.ReplyTo, _ = m.ReplyTo(ctx, c.OrgID)
+	if o.DocHash, err = o.TermsHash(); err != nil {
+		return nil, err
 	}
+	o.ExpiresAt, o.SentTo = &exp, st.Email
+	msg, err := s.offerMessage(ctx, c, st, o, in.Email)
+	if err != nil {
+		return nil, err
+	}
+	msg.Secret, msg.ScheduledAt = token, now
 	if err = os.SendOffer(ctx, c.OrgID, c.UserID, o, hash, msg, now); err != nil {
 		return nil, err
 	}
-	o.Status, o.SentAt = OfferSent, &now
+	o.Status, o.SentAt, o.ViewedAt = OfferSent, &now, nil
 	return o, nil
 }
 

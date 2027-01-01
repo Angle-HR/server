@@ -2,6 +2,7 @@ package hiringhttp
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/Angle-HR/server/internal/hiring/hiringtypes"
@@ -97,6 +98,21 @@ func TestMeShowsRolesAndPermissions(t *testing.T) {
 		if p == string(rbac.JobExport) {
 			t.Fatalf("HR 2 must not have job.export: %v", me.Permissions)
 		}
+	}
+}
+
+func TestMeListsTheFeatures(t *testing.T) {
+	r := newEnv(rbac.RoleEmployee).do(t, "GET", "/hiring/me", "")
+	var me struct {
+		Features []string `json:"features"`
+	}
+	if err := json.Unmarshal(r.Data, &me); err != nil || r.Status != 200 {
+		t.Fatalf("me: %d %v", r.Status, err)
+	}
+	// The web app looks for these names.
+	want := "silent_decisions scheduled_decision_emails reopen_decisions event_details template_sharing template_variables assignees candidate_changes"
+	if got := strings.Join(me.Features, " "); got != want {
+		t.Fatalf("features %q, want %q", got, want)
 	}
 }
 

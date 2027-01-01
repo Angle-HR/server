@@ -63,6 +63,10 @@ type InterviewRequest struct {
 	Notes string `json:"notes,omitempty"`
 	// InterviewerIDs are people on the job's team (at most 10).
 	InterviewerIDs []string `json:"interviewer_ids,omitempty"`
+	// Title is the team's name for the event (at most 200 characters). Candidates never see it.
+	Title string `json:"title,omitempty"`
+	// Type is phone, interview or internal: a meeting of the team, which the candidate cannot be invited to.
+	Type string `json:"type,omitempty"`
 	// Invite emails the candidate a calendar invite. Needs the company's reply-to address (/hiring/email-settings).
 	Invite     bool   `json:"invite,omitempty"`
 	InviteNote string `json:"invite_note,omitempty"`
@@ -77,6 +81,9 @@ type InterviewPatchRequest struct {
 	Location        *string    `json:"location,omitempty"`
 	Notes           *string    `json:"notes,omitempty"`
 	InterviewerIDs  *[]string  `json:"interviewer_ids,omitempty"`
+	Title           *string    `json:"title,omitempty"`
+	// Type cannot become internal: cancel the event and make a new one.
+	Type *string `json:"type,omitempty"`
 	// Invite emails the candidate the updated calendar event.
 	Invite     bool   `json:"invite,omitempty"`
 	InviteNote string `json:"invite_note,omitempty"`
@@ -138,7 +145,7 @@ func (h *Handler) scheduleInterview(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := svc.ScheduleInterview(r.Context(), c, jobID(r), appID(r), applications.InterviewInput{
 		StartsAt: req.StartsAt, DurationMin: req.DurationMinutes, Timezone: req.Timezone, Kind: req.Kind, Location: req.Location,
-		Notes: req.Notes, InterviewerIDs: req.InterviewerIDs, Invite: req.Invite, InviteNote: req.InviteNote,
+		Notes: req.Notes, InterviewerIDs: req.InterviewerIDs, Title: req.Title, Type: req.Type, Invite: req.Invite, InviteNote: req.InviteNote,
 	})
 	finish(w, r, http.StatusCreated, out, err)
 }
@@ -172,7 +179,7 @@ func (h *Handler) updateInterview(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := svc.UpdateInterview(r.Context(), c, jobID(r), appID(r), interviewID(r), applications.InterviewPatch{
 		StartsAt: req.StartsAt, DurationMin: req.DurationMinutes, Timezone: req.Timezone, Kind: req.Kind, Location: req.Location,
-		Notes: req.Notes, InterviewerIDs: req.InterviewerIDs, Invite: req.Invite, InviteNote: req.InviteNote,
+		Notes: req.Notes, InterviewerIDs: req.InterviewerIDs, Title: req.Title, Type: req.Type, Invite: req.Invite, InviteNote: req.InviteNote,
 	})
 	finish(w, r, http.StatusOK, out, err)
 }

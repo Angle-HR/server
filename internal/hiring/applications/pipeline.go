@@ -17,7 +17,8 @@ import (
 
 // The pipeline: a job's stages, and what the hiring team keeps on an application (notes, tags, follows) with the
 // activity timeline. Status stays the coarse lifecycle of status.go's rules; a stage is where the candidate is
-// inside it. Hired, Disqualified and Withdrawn are final: nothing moves a candidate out of them.
+// inside it. Hired and Disqualified are decisions: moving a candidate out of one reopens the application (see
+// MoveStage). Withdrawn is the candidate's own and final.
 
 // Stage kinds. The kind is stable across jobs; the name is the company's wording.
 const (
@@ -66,16 +67,27 @@ type Reason struct {
 
 // DisqualifyReasons is the catalog a company picks from when it disqualifies a candidate.
 var DisqualifyReasons = []Reason{
-	{"not_a_fit", "Not a fit for the role"},
-	{"lacks_experience", "Lacks the required experience"},
-	{"lacks_skills", "Lacks the required skills"},
-	{"salary_expectations", "Salary expectations too high"},
-	{"location", "Location or right to work"},
-	{"failed_screening", "Did not pass screening"},
-	{"no_response", "Stopped responding"},
+	{"not_qualified", "Doesn’t meet required qualifications"},
+	{"lacks_experience", "Not enough relevant experience"},
+	{"skills_mismatch", "Skills don’t match the role"},
+	{"failed_assessment", "Didn’t pass assessment"},
+	{"salary_expectations", "Salary expectations don’t align"},
+	{"location_mismatch", "Location or work arrangement doesn’t fit"},
+	{"not_eligible", "Not eligible to work in this location"},
+	{"stronger_candidate", "Stronger candidate selected"},
+	{"duplicate", "Duplicate application"},
+	{"accepted_other_offer", "Accepted another offer"},
+	{"not_interested", "No longer interested"},
+	{"unresponsive", "Unresponsive"},
+	{"timing", "Timing doesn’t work"},
 	{"position_filled", "Position filled"},
+	{"position_closed", "Position closed or on hold"},
 	{"other", "Other"},
 }
+
+// retiredReasons were offered before and are on existing applications. They are still accepted, so that undoing a
+// move can put such an application back as it was, but no longer listed.
+var retiredReasons = []string{"not_a_fit", "lacks_skills", "location", "failed_screening", "no_response"}
 
 func validReason(code string) bool {
 	for _, r := range DisqualifyReasons {
@@ -83,7 +95,7 @@ func validReason(code string) bool {
 			return true
 		}
 	}
-	return false
+	return contains(retiredReasons, code)
 }
 
 // Note is an internal note on an application. Candidates never see notes.
@@ -115,6 +127,16 @@ const (
 	EventNoteEdited    = "note_edited"
 	EventNoteDeleted   = "note_deleted"
 	EventTagsChanged   = "tags_changed"
+	// EventAssigneesChanged: people were put on or taken off the application.
+	EventAssigneesChanged = "assignees_changed"
+	// What the team changed about the candidate (candidates.go): details put right, moved to another job, copied
+	// to one (in, on the copy; out, on the original), deleted and restored.
+	EventCandidateEdited = "candidate_edited"
+	EventJobChanged      = "job_changed"
+	EventCopiedIn        = "copied_in"
+	EventCopiedOut       = "copied_out"
+	EventDeleted         = "deleted"
+	EventRestored        = "restored"
 	// Candidate email: written, sent (by the sender, with no actor) and cancelled.
 	EventMessage          = "message_queued"
 	EventMessageSent      = "message_sent"
@@ -155,6 +177,8 @@ var (
 	ErrUnknownTag = errors.New("applications: unknown tag")
 	// ErrNoPipeline: the pipeline store is not configured.
 	ErrNoPipeline = errors.New("applications: the pipeline is not available")
+	// ErrHireLocked: only somebody who manages every job takes a candidate out of Hired.
+	ErrHireLocked = errors.New("applications: you cannot move a hired candidate")
 )
 
 // MoveState is what a stage move needs to decide, read before the change is made.
@@ -198,6 +222,9 @@ type PipelineStore interface {
 	SetTags(ctx context.Context, tenantID, jobID, appID, actorID string, tagIDs []string) ([]Tag, error)
 
 	Follow(ctx context.Context, tenantID, jobID, appID, userID string, on bool) error
+	Assignees(ctx context.Context, tenantID, jobID, appID string) ([]string, error)
+	// SetAssignees replaces who is on the application and returns them, longest there first.
+	SetAssignees(ctx context.Context, tenantID, jobID, appID, actorID string, userIDs []string) ([]string, error)
 	Activity(ctx context.Context, tenantID, jobID, appID string, beforeID int64, limit int) ([]Event, error)
 }
 
@@ -316,6 +343,11 @@ type MoveInput struct {
 	Note   string
 	// Message is emailed to the candidate when the move decides the application (Hired or Disqualified).
 	Message *MessageInput
+	// Notify false decides without any email to the candidate.
+	Notify *bool
+	// KeepEmail, when the move undoes a decision, lets an email about it that is still waiting go out. Without it
+	// that email is cancelled.
+	KeepEmail bool
 }
 
 // MoveResult is the outcome of a stage move.
@@ -331,7 +363,11 @@ type MoveResult struct {
 //     unless the target is Applied.
 //   - To Hired or Disqualified: the application is decided, as the status endpoint decides it, except that it may
 //     go straight from received. Disqualified needs a reason. The candidate is emailed as for any decision.
-//   - A flagged application is moved only after its review, a decided one never.
+//   - A flagged application is moved only after its review.
+//   - Out of Disqualified: the application is reopened, for anyone who may decide it. Out of Hired: only for who has
+//     job.manage_any, or whoever hired them in the last HireUndoWindow. Only the latter may put them straight in
+//     Disqualified (they were there before): otherwise a hire is not turned into a rejection by one slip. A withdrawn
+//     application is never moved.
 func (s *Service) MoveStage(ctx context.Context, c Caller, jobID, appID string, in MoveInput) (*MoveResult, error) {
 	a, p, err := s.deciderOn(ctx, c, jobID)
 	if err != nil {
@@ -348,7 +384,7 @@ func (s *Service) MoveStage(ctx context.Context, c Caller, jobID, appID string, 
 	if err != nil {
 		return nil, err
 	}
-	if Final(ms.Status) {
+	if Final(ms.Status) && (ms.Status == StatusWithdrawn || ms.StageID == ms.Target.ID || ms.Status == StatusRejected && ms.Target.Kind == KindDisqualified) {
 		return nil, ErrInvalidTransition
 	}
 	if ms.StageID == ms.Target.ID {
@@ -356,6 +392,10 @@ func (s *Service) MoveStage(ctx context.Context, c Caller, jobID, appID string, 
 	}
 	if ms.Status == StatusFlagged {
 		return nil, ErrReviewRequired
+	}
+	quiet, err := silent(in.Notify, in.Message)
+	if err != nil {
+		return nil, err
 	}
 	if FinalKind(ms.Target.Kind) {
 		to, reason := StatusHired, ""
@@ -369,7 +409,15 @@ func (s *Service) MoveStage(ctx context.Context, c Caller, jobID, appID string, 
 		if err != nil {
 			return nil, err
 		}
-		res, err := s.apply(ctx, c, a, st, appID, to, note, "", applyOpts{StageID: ms.Target.ID, Reason: reason, Message: in.Message})
+		reopen, err := s.reopening(c, st, in.KeepEmail)
+		if err != nil {
+			return nil, err
+		}
+		if to == StatusRejected && st.Status == StatusHired && !s.justHired(c, st) {
+			return nil, ErrInvalidTransition
+		}
+		res, err := s.apply(ctx, c, a, st, appID, to, note, "", applyOpts{StageID: ms.Target.ID, Reason: reason,
+			Message: in.Message, Silent: quiet, Reopen: reopen})
 		if err != nil {
 			return nil, err
 		}
@@ -377,6 +425,27 @@ func (s *Service) MoveStage(ctx context.Context, c Caller, jobID, appID string, 
 	}
 	if in.Message != nil {
 		return nil, invalid("message", "a message goes with a hire or a disqualification")
+	}
+	if Final(ms.Status) {
+		st, err := s.loadChange(ctx, c, jobID, appID)
+		if err != nil {
+			return nil, err
+		}
+		reopen, err := s.reopening(c, st, in.KeepEmail)
+		if err != nil {
+			return nil, err
+		}
+		if reopen == nil {
+			return nil, ErrStale // reopened by somebody else since MoveState
+		}
+		to := StatusInReview
+		if ms.Target.Kind == KindApplied {
+			to = StatusReceived
+		}
+		if _, err = s.apply(ctx, c, a, st, appID, to, note, "", applyOpts{StageID: ms.Target.ID, Reopen: reopen}); err != nil {
+			return nil, err
+		}
+		return &MoveResult{Status: to, StageID: ms.Target.ID}, nil
 	}
 	to := ms.Status
 	if ms.Status == StatusReceived && ms.Target.Kind != KindApplied {
@@ -391,6 +460,30 @@ func (s *Service) MoveStage(ctx context.Context, c Caller, jobID, appID string, 
 		return nil, err
 	}
 	return &MoveResult{Status: to, StageID: ms.Target.ID}, nil
+}
+
+// HireUndoWindow is how long the person who hired a candidate can take it back without job.manage_any.
+const HireUndoWindow = 15 * time.Minute
+
+func (s *Service) justHired(c Caller, st *ChangeState) bool {
+	return c.UserID != "" && st.DecidedBy == c.UserID && st.DecidedAt != nil && s.now().Sub(*st.DecidedAt) <= HireUndoWindow
+}
+
+// reopening checks that the caller may take the application out of its decision, and says what goes with it. It
+// returns nil for an application that is not decided.
+func (s *Service) reopening(c Caller, st *ChangeState, keepEmail bool) (*Reopen, error) {
+	switch st.Status {
+	case StatusRejected:
+		return &Reopen{EmailHMAC: s.Hasher.Hash(c.OrgID, st.Email), KeepEmail: keepEmail}, nil
+	case StatusHired:
+		if !has(c, rbac.JobManageAny) && !s.justHired(c, st) {
+			return nil, ErrHireLocked
+		}
+		return &Reopen{KeepEmail: keepEmail}, nil
+	case StatusWithdrawn:
+		return nil, ErrInvalidTransition
+	}
+	return nil, nil
 }
 
 // BulkItem is the outcome for one application of a bulk move.
@@ -431,6 +524,14 @@ func (s *Service) BulkMoveStage(ctx context.Context, c Caller, jobID string, ids
 	if target.Kind == KindDisqualified && !validReason(in.Reason) {
 		return nil, invalid("reason", "choose a reason for disqualifying the candidates")
 	}
+	if _, err = silent(in.Notify, in.Message); err != nil {
+		return nil, err
+	}
+	if in.Message != nil {
+		if _, _, err = s.sendTime("message.schedule_at", in.Message.ScheduleAt); err != nil {
+			return nil, err
+		}
+	}
 	out := make([]BulkItem, 0, len(ids))
 	seen := map[string]bool{}
 	for _, id := range ids {
@@ -447,7 +548,7 @@ func (s *Service) BulkMoveStage(ctx context.Context, c Caller, jobID string, ids
 			item.Reason = "not_found"
 		case errors.Is(err, ErrReviewRequired):
 			item.Reason = "flagged"
-		case errors.Is(err, ErrInvalidTransition):
+		case errors.Is(err, ErrInvalidTransition), errors.Is(err, ErrHireLocked):
 			item.Reason = "final"
 		case errors.Is(err, ErrStale):
 			item.Reason = "changed"
@@ -635,6 +736,57 @@ func (s *Service) Follow(ctx context.Context, c Caller, jobID, appID string, on 
 		return ErrNotFound
 	}
 	return p.Follow(ctx, c.OrgID, jobID, appID, c.UserID, on)
+}
+
+// ---- assignees ----
+
+// MaxAssignees is the most people one application can have on it.
+const MaxAssignees = 20
+
+// SetAssignees replaces the people looking after an application and returns them, longest there first. Assigning
+// somebody gives them no access: they see the application only if they can see its job. inCompany reports whether a
+// user is one of the company's people; it is asked only about those who are new, so that somebody who has since left
+// does not stop the others from being changed.
+func (s *Service) SetAssignees(ctx context.Context, c Caller, jobID, appID string, ids []string,
+	inCompany func(ctx context.Context, userID string) (bool, error)) ([]string, error) {
+	_, p, err := s.deciderOn(ctx, c, jobID)
+	if err != nil {
+		return nil, err
+	}
+	if !formschema.IsUUID(appID) {
+		return nil, ErrNotFound
+	}
+	seen := map[string]bool{}
+	uniq := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !formschema.IsUUID(id) {
+			return nil, invalid("user_ids", "unknown person")
+		}
+		if id = strings.ToLower(id); !seen[id] {
+			seen[id] = true
+			uniq = append(uniq, id)
+		}
+	}
+	if len(uniq) > MaxAssignees {
+		return nil, invalid("user_ids", fmt.Sprintf("an application can have at most %d people on it", MaxAssignees))
+	}
+	now, err := p.Assignees(ctx, c.OrgID, jobID, appID)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range uniq {
+		if contains(now, id) {
+			continue
+		}
+		ok, err := inCompany(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, invalid("user_ids", "choose people of your company")
+		}
+	}
+	return p.SetAssignees(ctx, c.OrgID, jobID, appID, c.UserID, uniq)
 }
 
 // ---- activity ----

@@ -53,6 +53,7 @@ func (h *Handler) RegisterJobRoutes(r chi.Router) {
 	h.registerEmailJobRoutes(r)
 	h.registerInterviewJobRoutes(r)
 	h.registerOfferJobRoutes(r)
+	h.registerCandidateJobRoutes(r)
 }
 
 // RegisterSettingsRoutes mounts the company-level candidate settings. r is the router of /hiring.
@@ -106,6 +107,8 @@ func applicationsError(err error) error {
 		reason, msg = "no_open_review", "this application has no open review"
 	case errors.Is(err, applications.ErrNotOpened):
 		reason, msg = "not_opened", "open the application yourself before deciding it"
+	case errors.Is(err, applications.ErrHireLocked):
+		return apperror.New(apperror.CodeForbidden, "only somebody who manages every job can move a hired candidate")
 	case errors.Is(err, applications.ErrStale):
 		reason, msg = "changed", "the application was changed by someone else; reload it and try again"
 	case errors.Is(err, applications.ErrStageLocked):
@@ -154,6 +157,16 @@ func applicationsError(err error) error {
 		reason, msg = "not_cancellable", "this message has already gone out or been cancelled"
 	case errors.Is(err, applications.ErrNoMessages):
 		return apperror.New(apperror.CodeServiceUnavailable, "candidate email is not available")
+	case errors.Is(err, applications.ErrEmailTaken):
+		reason, msg = "email_taken", "someone else in this job has that email address"
+	case errors.Is(err, applications.ErrAlreadyApplied):
+		reason, msg = "already_applied", "they have already applied to that job"
+	case errors.Is(err, applications.ErrNothingToUndo):
+		reason, msg = "nothing_to_undo", "there is no move to take back, or it is too late to"
+	case errors.Is(err, applications.ErrJobNotOpen):
+		reason, msg = "job_not_open", "that job is not open"
+	case errors.Is(err, applications.ErrNotDeleted):
+		return apperror.New(apperror.CodeNotFound, "there is no deleted candidate to restore")
 	case errors.Is(err, applications.ErrNoPipeline):
 		return apperror.New(apperror.CodeServiceUnavailable, "the pipeline is not available")
 	case errors.Is(err, apperror.ErrNotFound):
@@ -262,12 +275,14 @@ type ApplicationStatusRequest struct {
 	Reason string `json:"reason,omitempty"`
 	// Message is emailed to the candidate with a hire or a rejection, instead of the standard email.
 	Message *MessageRequest `json:"message,omitempty"`
+	// Notify false sends the candidate no email about it, not even the standard one. Leave the message out with it.
+	Notify *bool `json:"notify,omitempty"`
 }
 
 // setApplicationStatus godoc
 //
 //	@Summary		Change an application's status
-//	@Description	received to in_review or withdrawn; in_review to rejected, hired or withdrawn; flagged to withdrawn only. A flagged application is decided through its review. rejected, hired and withdrawn are final and start the retention clock. A rejection or hire emails the candidate unless the company turned that off. Needs to be the job's creator, a hiring manager or recruiter on it, or job.manage_any.
+//	@Description	received to in_review or withdrawn; in_review to rejected, hired or withdrawn; flagged to withdrawn only. A flagged application is decided through its review. rejected, hired and withdrawn start the retention clock and are not changed here; a stage move reopens a rejected or hired application. A rejection or hire emails the candidate unless the company turned that off. Needs to be the job's creator, a hiring manager or recruiter on it, or job.manage_any.
 //	@Tags			jobs
 //	@Accept			json
 //	@Produce		json
@@ -295,7 +310,7 @@ func (h *Handler) setApplicationStatus(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, r, apperror.InvalidBody(err))
 		return
 	}
-	res, err := svc.SetStatus(r.Context(), c, jobID(r), appID(r), applications.StatusInput{Status: req.Status, Note: req.Note, Reason: req.Reason, Message: req.Message.input()})
+	res, err := svc.SetStatus(r.Context(), c, jobID(r), appID(r), applications.StatusInput{Status: req.Status, Note: req.Note, Reason: req.Reason, Message: req.Message.input(), Notify: req.Notify})
 	if err != nil {
 		response.Error(w, r, applicationsError(err))
 		return
@@ -311,6 +326,8 @@ type ApplicationReviewRequest struct {
 	Reason string `json:"reason,omitempty"`
 	// Message is emailed to the candidate with a rejection, instead of the standard email.
 	Message *MessageRequest `json:"message,omitempty"`
+	// Notify false sends the candidate no email about it, not even the standard one. Leave the message out with it.
+	Notify *bool `json:"notify,omitempty"`
 }
 
 // reviewApplication godoc
@@ -344,7 +361,7 @@ func (h *Handler) reviewApplication(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, r, apperror.InvalidBody(err))
 		return
 	}
-	res, err := svc.Review(r.Context(), c, jobID(r), appID(r), applications.ReviewInput{Decision: req.Decision, Note: req.Note, Reason: req.Reason, Message: req.Message.input()})
+	res, err := svc.Review(r.Context(), c, jobID(r), appID(r), applications.ReviewInput{Decision: req.Decision, Note: req.Note, Reason: req.Reason, Message: req.Message.input(), Notify: req.Notify})
 	if err != nil {
 		response.Error(w, r, applicationsError(err))
 		return

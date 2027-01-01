@@ -32,6 +32,10 @@ type CandidatePageEnvelope struct {
 //	@Param			stage			query		[]string	false	"Only these stage names"	collectionFormat(multi)
 //	@Param			source			query		[]string	false	"Only these sources"		collectionFormat(multi)
 //	@Param			applied_from	query		string		false	"Only applications submitted at or after this time (RFC 3339)"
+//	@Param			opened			query		bool		false	"true: only applications someone on the team has opened; false: only those nobody has"
+//	@Param			followed		query		bool		false	"true: only applications the caller follows"
+//	@Param			tag				query		[]string	false	"Only applications with any of these tag ids"	collectionFormat(multi)
+//	@Param			application		query		[]string	false	"Only these application ids"	collectionFormat(multi)
 //	@Param			sort			query		string		false	"newest (default), oldest or name"	Enums(newest, oldest, name)
 //	@Param			cursor			query		string		false	"next_cursor of the previous page, with the same sort"
 //	@Param			limit			query		int			false	"Page size (25 by default, 100 at most)"
@@ -46,7 +50,20 @@ func (h *Handler) listCandidates(w http.ResponseWriter, r *http.Request) {
 	}
 	qs := r.URL.Query()
 	q := applications.CandidateQuery{Tab: qs.Get("tab"), Sort: qs.Get("sort"), Query: qs.Get("q"), Cursor: qs.Get("cursor"),
-		JobIDs: qs["job"], Stages: qs["stage"], Sources: qs["source"]}
+		JobIDs: qs["job"], Stages: qs["stage"], Sources: qs["source"], TagIDs: qs["tag"], ApplicationIDs: qs["application"]}
+	for name, set := range map[string]func(bool){
+		"opened":   func(v bool) { q.Opened = &v },
+		"followed": func(v bool) { q.Followed = v },
+	} {
+		switch raw := qs.Get(name); raw {
+		case "":
+		case "true", "false":
+			set(raw == "true")
+		default:
+			response.Error(w, r, apperror.New(apperror.CodeValidationError, name+" must be true or false"))
+			return
+		}
+	}
 	if raw := strings.TrimSpace(qs.Get("applied_from")); raw != "" {
 		t, err := time.Parse(time.RFC3339, raw)
 		if err != nil {

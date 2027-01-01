@@ -53,8 +53,16 @@ type CandidateQuery struct {
 	Sources []string
 	// AppliedFrom keeps applications submitted at or after this time.
 	AppliedFrom time.Time
-	Cursor      string
-	Limit       int
+	// Opened keeps applications someone on the team has opened, or those nobody has; nil keeps both.
+	Opened *bool
+	// Followed keeps the applications the caller follows.
+	Followed bool
+	// TagIDs keeps applications with any of these tags.
+	TagIDs []string
+	// ApplicationIDs keeps only these applications.
+	ApplicationIDs []string
+	Cursor         string
+	Limit          int
 }
 
 // Candidate is one person: everyone who applied with the same email address, with the application the row shows.
@@ -71,6 +79,12 @@ type Candidate struct {
 	Stage         string    `json:"stage"`
 	StageKind     string    `json:"stage_kind" enums:"applied,shortlisted,interview,offer,hired,disqualified,custom,withdrawn"`
 	SubmittedAt   time.Time `json:"submitted_at"`
+	// Opened is true once anyone on the team has opened the application.
+	Opened bool `json:"opened"`
+	// Followed is true when the caller follows the application.
+	Followed bool `json:"followed"`
+	// CanDecide is true when the caller may move, email and disqualify the applications of this job.
+	CanDecide bool `json:"can_decide"`
 	// OtherApplications is how many more applications of this person the caller can see.
 	OtherApplications int `json:"other_applications"`
 	// OtherJobs are the titles of the jobs of those applications, newest first and each once.
@@ -140,6 +154,13 @@ type CandidateStoreQuery struct {
 	Stages      []string
 	Sources     []string
 	AppliedFrom time.Time
+	Opened      *bool
+	// ActorID is the caller, for Followed and Candidate.Followed.
+	ActorID  string
+	Followed bool
+	TagIDs   []string
+	// ApplicationIDs is the application filter, nil when there is none.
+	ApplicationIDs []string
 	// AfterID and AfterTime are the position to continue from; AfterID is empty on the first page, AfterTime is not
 	// set when sorting by name.
 	AfterID   string
@@ -227,7 +248,7 @@ func (s *Service) ListCandidates(ctx context.Context, c Caller, q CandidateQuery
 	if err != nil {
 		return nil, err
 	}
-	sq.VisibleJobs = visible
+	sq.VisibleJobs, sq.ActorID = visible, c.UserID
 	if len(sq.VisibleJobs) == 0 {
 		page := &CandidatePage{Items: []Candidate{}}
 		if first {
@@ -255,7 +276,7 @@ func (s *Service) ListCandidates(ctx context.Context, c Caller, q CandidateQuery
 	}
 	for i := range page.Items {
 		a := jobs[page.Items[i].JobID]
-		page.Items[i].JobCode, page.Items[i].JobTitle = a.Code, a.Title
+		page.Items[i].JobCode, page.Items[i].JobTitle, page.Items[i].CanDecide = a.Code, a.Title, canDecide(c, &a)
 		page.Items[i].OtherJobs = make([]string, 0, len(page.Items[i].OtherJobIDs))
 		for _, id := range page.Items[i].OtherJobIDs {
 			page.Items[i].OtherJobs = append(page.Items[i].OtherJobs, jobs[id].Title)
@@ -274,7 +295,8 @@ func (s *Service) ListCandidates(ctx context.Context, c Caller, q CandidateQuery
 }
 
 func candidateStoreQuery(q CandidateQuery) (CandidateStoreQuery, error) {
-	sq := CandidateStoreQuery{Tab: q.Tab, Sort: q.Sort, Search: strings.TrimSpace(q.Query), AppliedFrom: q.AppliedFrom, Limit: q.Limit}
+	sq := CandidateStoreQuery{Tab: q.Tab, Sort: q.Sort, Search: strings.TrimSpace(q.Query), AppliedFrom: q.AppliedFrom,
+		Opened: q.Opened, Followed: q.Followed, Limit: q.Limit}
 	if sq.Tab == "" {
 		sq.Tab = TabActive
 	}
@@ -293,7 +315,7 @@ func candidateStoreQuery(q CandidateQuery) (CandidateStoreQuery, error) {
 	for _, f := range []struct {
 		path string
 		n    int
-	}{{"job", len(q.JobIDs)}, {"stage", len(q.Stages)}, {"source", len(q.Sources)}} {
+	}{{"job", len(q.JobIDs)}, {"stage", len(q.Stages)}, {"source", len(q.Sources)}, {"tag", len(q.TagIDs)}, {"application", len(q.ApplicationIDs)}} {
 		if f.n > MaxCandidateFilter {
 			return sq, invalid(f.path, "too many values")
 		}
@@ -303,6 +325,18 @@ func candidateStoreQuery(q CandidateQuery) (CandidateStoreQuery, error) {
 			return sq, invalid("job", "unknown job")
 		}
 		sq.JobIDs = append(sq.JobIDs, id)
+	}
+	for _, id := range q.TagIDs {
+		if !formschema.IsUUID(id) {
+			return sq, invalid("tag", "unknown tag")
+		}
+		sq.TagIDs = append(sq.TagIDs, id)
+	}
+	for _, id := range q.ApplicationIDs {
+		if !formschema.IsUUID(id) {
+			return sq, invalid("application", "unknown application")
+		}
+		sq.ApplicationIDs = append(sq.ApplicationIDs, id)
 	}
 	for _, v := range q.Stages {
 		if v = strings.ToLower(strings.TrimSpace(v)); v != "" {

@@ -35,6 +35,7 @@ func (s *Store) JobsWithApplications(ctx context.Context, tenantID string) ([]st
 const candidatesCTE = `
 WITH visible AS (
     SELECT a.id, a.job_id, a.candidate_name, a.candidate_email, a.candidate_country, a.source, a.submitted_at,
+           a.first_opened_at IS NOT NULL AS opened,
            lower(a.candidate_email) AS person,
            CASE WHEN a.status = 'hired' THEN 'hired' WHEN a.status IN ('rejected', 'withdrawn') THEN 'closed' ELSE 'active' END AS grp,
            CASE a.status WHEN 'withdrawn' THEN 'Withdrawn' WHEN 'hired' THEN 'Hired' WHEN 'rejected' THEN 'Disqualified'
@@ -51,13 +52,18 @@ WITH visible AS (
 const candidateTab = `CASE WHEN bool_or(grp = 'active') %[1]s THEN 'active' WHEN bool_or(grp = 'hired') %[1]s THEN 'hired' ELSE 'disqualified' END`
 
 // Every filter is checked against the same application. $3 search, $4 whether jobs are filtered, $5 job ids,
-// $6 stage names, $7 sources, $8 applied from.
+// $6 stage names, $7 sources, $8 applied from, $9 opened or not (null for both), $10 the caller, $11 whether only what
+// they follow, $12 tag ids, $13 whether applications are picked, $14 their ids.
 const candidatesMatch = `
       ($3::text = '' OR v.candidate_name ILIKE '%' || $3::text || '%' OR v.candidate_email ILIKE '%' || $3::text || '%')
   AND (NOT $4::boolean OR v.job_id = ANY($5::uuid[]))
   AND (cardinality($6::text[]) = 0 OR lower(v.stage) = ANY($6::text[]))
   AND (cardinality($7::text[]) = 0 OR v.source = ANY($7::text[]))
-  AND ($8::timestamptz IS NULL OR v.submitted_at >= $8::timestamptz)`
+  AND ($8::timestamptz IS NULL OR v.submitted_at >= $8::timestamptz)
+  AND ($9::boolean IS NULL OR v.opened = $9::boolean)
+  AND (NOT $11::boolean OR EXISTS (SELECT 1 FROM hiring.app_follows f WHERE f.application_id = v.id AND f.user_id = NULLIF($10::text, '')::uuid))
+  AND (cardinality($12::uuid[]) = 0 OR EXISTS (SELECT 1 FROM hiring.app_application_tags t WHERE t.application_id = v.id AND t.tag_id = ANY($12::uuid[])))
+  AND (NOT $13::boolean OR v.id = ANY($14::uuid[]))`
 
 // shown picks the application of each person's row: the newest match, and in All an active one before a hired one
 // before any other. In the Active and Hired tabs only applications of that group can be shown, and in Interview only
@@ -69,23 +75,24 @@ var listCandidatesSQL = candidatesCTE + `, placed AS (
 ), shown AS (
     SELECT DISTINCT ON (v.person) v.*
     FROM placed v
-    WHERE ($9::text IN ('all', 'interview') OR v.tab = $9::text)
-      AND ($9::text <> 'interview' OR v.stage_kind = 'interview')
-      AND ($9::text NOT IN ('active', 'hired') OR v.grp = $9::text)
+    WHERE ($15::text IN ('all', 'interview') OR v.tab = $15::text)
+      AND ($15::text <> 'interview' OR v.stage_kind = 'interview')
+      AND ($15::text NOT IN ('active', 'hired') OR v.grp = $15::text)
       AND ` + candidatesMatch + `
     ORDER BY v.person, CASE v.grp WHEN 'active' THEN 0 WHEN 'hired' THEN 1 ELSE 2 END, v.submitted_at DESC, v.id DESC
 )
-SELECT candidate_name, candidate_email, candidate_country::text, id::text, job_id::text, stage, stage_kind, submitted_at, others
+SELECT candidate_name, candidate_email, candidate_country::text, id::text, job_id::text, stage, stage_kind, submitted_at, others, opened,
+       EXISTS (SELECT 1 FROM hiring.app_follows f WHERE f.application_id = shown.id AND f.user_id = NULLIF($10::text, '')::uuid)
 FROM shown `
 
-// The page after the cursor ($10 submitted at, or the name; $11 id), per order. $12 is the page size.
+// The page after the cursor ($16 submitted at, or the name; $17 id), per order. $18 is the page size.
 var candidatesOrder = map[string]string{
-	applications.SortNewest: `WHERE $11::text = '' OR (submitted_at, id) < (NULLIF($10::text, '')::timestamptz, NULLIF($11::text, '')::uuid)
-ORDER BY submitted_at DESC, id DESC LIMIT $12::int`,
-	applications.SortOldest: `WHERE $11::text = '' OR (submitted_at, id) > (NULLIF($10::text, '')::timestamptz, NULLIF($11::text, '')::uuid)
-ORDER BY submitted_at, id LIMIT $12::int`,
-	applications.SortName: `WHERE $11::text = '' OR (lower(candidate_name), id) > (lower($10::text), NULLIF($11::text, '')::uuid)
-ORDER BY lower(candidate_name), id LIMIT $12::int`,
+	applications.SortNewest: `WHERE $17::text = '' OR (submitted_at, id) < (NULLIF($16::text, '')::timestamptz, NULLIF($17::text, '')::uuid)
+ORDER BY submitted_at DESC, id DESC LIMIT $18::int`,
+	applications.SortOldest: `WHERE $17::text = '' OR (submitted_at, id) > (NULLIF($16::text, '')::timestamptz, NULLIF($17::text, '')::uuid)
+ORDER BY submitted_at, id LIMIT $18::int`,
+	applications.SortName: `WHERE $17::text = '' OR (lower(candidate_name), id) > (lower($16::text), NULLIF($17::text, '')::uuid)
+ORDER BY lower(candidate_name), id LIMIT $18::int`,
 }
 
 var countCandidatesSQL = candidatesCTE + `, people AS (
@@ -127,7 +134,8 @@ func (s *Store) ListCandidates(ctx context.Context, tenantID string, q applicati
 		if !q.AppliedFrom.IsZero() {
 			from = &q.AppliedFrom
 		}
-		match := []any{tenantID, q.VisibleJobs, likeEscaper.Replace(q.Search), q.JobIDs != nil, list(q.JobIDs), list(q.Stages), list(q.Sources), from}
+		match := []any{tenantID, q.VisibleJobs, likeEscaper.Replace(q.Search), q.JobIDs != nil, list(q.JobIDs), list(q.Stages), list(q.Sources), from,
+			q.Opened, q.ActorID, q.Followed, list(q.TagIDs), q.ApplicationIDs != nil, list(q.ApplicationIDs)}
 		after := ""
 		switch {
 		case q.AfterID == "":
@@ -147,7 +155,8 @@ func (s *Store) ListCandidates(ctx context.Context, tenantID string, q applicati
 			return fmt.Errorf("appstore: list candidates: %w", err)
 		}
 		page.Items, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (c applications.Candidate, err error) {
-			err = r.Scan(&c.Name, &c.Email, &c.Country, &c.ApplicationID, &c.JobID, &c.Stage, &c.StageKind, &c.SubmittedAt, &c.OtherApplications)
+			err = r.Scan(&c.Name, &c.Email, &c.Country, &c.ApplicationID, &c.JobID, &c.Stage, &c.StageKind, &c.SubmittedAt, &c.OtherApplications,
+				&c.Opened, &c.Followed)
 			return c, err
 		})
 		if err != nil {

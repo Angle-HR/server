@@ -49,13 +49,16 @@ func TestListCandidates(t *testing.T) {
 			return &applications.Service{People: st, Jobs: candidateJobs{}}, nil
 		}}))
 	qs := url.Values{"tab": {"all"}, "q": {"ada"}, "job": {tJob}, "stage": {"Interview", "Phone, first"}, "source": {"linkedin"},
-		"applied_from": {"2026-12-30T00:00:00+01:00"}, "sort": {"name"}, "limit": {"10"}}
+		"applied_from": {"2026-12-30T00:00:00+01:00"}, "sort": {"name"}, "limit": {"10"},
+		"opened": {"false"}, "followed": {"true"}, "tag": {tJob}, "application": {tApp}}
 	rec := do(h, http.MethodGet, "/hiring/candidates?"+qs.Encode(), "")
 	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || !strings.Contains(rec.Body.String(), `"job_title":"Engineer"`) {
 		t.Fatalf("%d %v %s", rec.Code, rec.Header(), rec.Body)
 	}
+	opened := false
 	want := applications.CandidateStoreQuery{VisibleJobs: []string{tJob}, Tab: "all", Sort: "name", Search: "ada", JobIDs: []string{tJob},
-		Stages: []string{"interview", "phone, first"}, Sources: []string{"linkedin"}, AppliedFrom: st.got.AppliedFrom, Limit: 11}
+		Stages: []string{"interview", "phone, first"}, Sources: []string{"linkedin"}, AppliedFrom: st.got.AppliedFrom, Limit: 11,
+		Opened: &opened, ActorID: tUser, Followed: true, TagIDs: []string{tJob}, ApplicationIDs: []string{tApp}}
 	if !reflect.DeepEqual(st.got, want) || !st.got.AppliedFrom.Equal(time.Date(2026, 12, 29, 23, 0, 0, 0, time.UTC)) {
 		t.Errorf("%+v", st.got)
 	}
@@ -63,7 +66,7 @@ func TestListCandidates(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"application_id":"other"`) || !strings.Contains(rec.Body.String(), `"job_title":"Engineer"`) {
 		t.Errorf("others: %d %s", rec.Code, rec.Body)
 	}
-	for _, bad := range []string{"applied_from=yesterday", "limit=0", "tab=x", "cursor=x"} {
+	for _, bad := range []string{"applied_from=yesterday", "limit=0", "tab=x", "cursor=x", "opened=yes", "followed=1", "tag=x", "application=x"} {
 		if rec = do(h, http.MethodGet, "/hiring/candidates?"+bad, ""); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d", bad, rec.Code)
 		}

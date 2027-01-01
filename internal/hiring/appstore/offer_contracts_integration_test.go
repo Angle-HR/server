@@ -39,7 +39,7 @@ func (p contractPeople) ResolveCaller(_ context.Context, userID string, reg regi
 	if userID == p.nobody {
 		return applications.Caller{}, apphttp.ErrNoOrganization
 	}
-	return applications.Caller{UserID: userID, OrgID: p.org, Region: string(reg), Perms: rbac.NewSet(rbac.JobViewAll, rbac.JobManageAny)}, nil
+	return applications.Caller{UserID: userID, OrgID: p.org, Region: string(reg), Perms: rbac.NewSet(rbac.ApplicationView, rbac.ApplicationStageChange, rbac.JobViewAll, rbac.JobManageAny)}, nil
 }
 
 // The requests of the web app's contract page (lib/requests.ts), through the API to a real database and, for what was

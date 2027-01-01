@@ -32,7 +32,7 @@ func (d stubDirectory) ResolveCaller(_ context.Context, userID string, _ region.
 		return applications.Caller{}, d.err
 	}
 	return applications.Caller{UserID: userID, OrgID: "11111111-1111-4111-8111-111111111111",
-		Perms: rbac.NewSet(rbac.JobViewAll, rbac.JobManageAny, rbac.JobRetentionSet)}, nil
+		Perms: rbac.NewSet(rbac.ApplicationView, rbac.ApplicationStageChange, rbac.JobViewAll, rbac.JobManageAny, rbac.JobRetentionSet)}, nil
 }
 
 type stubAppStore struct{ change error }

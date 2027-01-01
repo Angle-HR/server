@@ -129,6 +129,8 @@ func optionSet(opts []Option) map[string]bool {
 
 type textConfig struct {
 	MaxLength int `json:"max_length"`
+	// Adjustments marks the adjustments question (adjustments.go).
+	Adjustments bool `json:"adjustments"`
 }
 
 type textType struct {

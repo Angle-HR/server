@@ -20,6 +20,7 @@ type twoJobs struct {
 	appjobs.RegionalJobs
 	jobs      map[string]*JobAccess
 	questions []formschema.FormQuestion
+	declared  map[string][]formschema.Declaration
 }
 
 func (j twoJobs) JobAccess(_ context.Context, _, jobID, _ string) (*JobAccess, error) {
@@ -33,6 +34,10 @@ func (j twoJobs) JobAccess(_ context.Context, _, jobID, _ string) (*JobAccess, e
 
 func (j twoJobs) FrozenQuestions(context.Context, string, string, int) ([]formschema.FormQuestion, error) {
 	return j.questions, nil
+}
+
+func (j twoJobs) JobDeclarations(_ context.Context, _, jobID string) ([]formschema.Declaration, error) {
+	return j.declared[jobID], nil
 }
 
 type fakeCandidates struct {

@@ -454,6 +454,27 @@ func (r *Regional) FrozenQuestions(ctx context.Context, tenantID, formID string,
 	return fs.Questions, nil
 }
 
+// JobDeclarations implements appjobs.RegionalJobs from the job row.
+func (r *Regional) JobDeclarations(ctx context.Context, tenantID, jobID string) ([]formschema.Declaration, error) {
+	var raw []byte
+	err := r.db.QueryRow(ctx, `SELECT declarations FROM hiring.app_jobs WHERE job_id = $1::uuid AND company_id = $2::uuid`,
+		jobID, tenantID).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if fb, ok := r.onMiss(); ok {
+			return fb.JobDeclarations(ctx, tenantID, jobID)
+		}
+		return nil, apperror.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("jobmodel: job declarations: %w", err)
+	}
+	out := []formschema.Declaration{}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("jobmodel: decode declarations: %w", err)
+	}
+	return nonNilDecl(out), nil
+}
+
 // Same clock as jobsource: the close time (or the day after the closing date, or now) plus the retention months.
 const closedJobsSQL = `
 SELECT job_id::text,

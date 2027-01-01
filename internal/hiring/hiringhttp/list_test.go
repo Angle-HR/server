@@ -110,7 +110,7 @@ func TestMeListsTheFeatures(t *testing.T) {
 		t.Fatalf("me: %d %v", r.Status, err)
 	}
 	// The web app looks for these names.
-	want := "silent_decisions scheduled_decision_emails reopen_decisions event_details template_sharing template_variables assignees candidate_changes"
+	want := "silent_decisions scheduled_decision_emails reopen_decisions event_details template_sharing template_variables assignees candidate_changes special_answers"
 	if got := strings.Join(me.Features, " "); got != want {
 		t.Fatalf("features %q, want %q", got, want)
 	}

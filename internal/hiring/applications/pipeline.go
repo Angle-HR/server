@@ -641,7 +641,7 @@ func (s *Service) DeleteNote(ctx context.Context, c Caller, jobID, appID, noteID
 
 // ---- tags ----
 
-func canSeeAnyJob(c Caller) bool { return has(c, rbac.JobViewAll) || has(c, rbac.JobViewAssigned) }
+func canSeeAnyJob(c Caller) bool { return seesCandidates(c) }
 
 // Tags lists the company's tags.
 func (s *Service) Tags(ctx context.Context, c Caller) ([]Tag, error) {

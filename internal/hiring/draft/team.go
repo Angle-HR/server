@@ -401,6 +401,7 @@ var Features = []string{
 	"template_variables",        // every placeholder of the composer, and fallbacks, in email templates
 	"assignees",                 // PUT /jobs/{id}/applications/{app_id}/assignees, `assignee_ids` on applications
 	"candidate_changes",         // edit, move, copy, delete and restore an application; `can_*` on its detail
+	"special_answers",           // GET .../applications/{app_id}/adjustments, POST .../special-answers, GET .../applications/special-answers/summary
 }
 
 // Me returns the caller's company roles and the permissions they add up to, so the client can show only the

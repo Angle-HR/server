@@ -77,6 +77,15 @@ func TestMatrixMatchesSQLSeed(t *testing.T) {
 			grants[m[1]+"|"+m[2]] = true
 		}
 	}
+	// 000023 only inserts too: the v2 roles and the sensitive data keys.
+	p4, err := os.ReadFile("../../db/migrations/global_registry/000023_rbac_co_reviewer_dpo.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up4 := strings.SplitN(string(p4), "-- +goose Down", 2)[0]
+	for _, m := range pair.FindAllStringSubmatch(up4[strings.Index(up4, "INSERT INTO rbac.role_permissions"):], -1) {
+		grants[m[1]+"|"+m[2]] = true
+	}
 	var sqlPairs, goPairs []string
 	for k := range grants {
 		sqlPairs = append(sqlPairs, k)
@@ -115,5 +124,24 @@ func TestPhase2Grants(t *testing.T) {
 	}
 	if !has(RoleFounder, AccountAgreementsAccept) || !has(RoleLegal, AccountAgreementsAccept) || has(RoleHR1, AccountAgreementsAccept) {
 		t.Error("only Founder and Legal accept the DPA")
+	}
+}
+
+func TestDPOIsIndependent(t *testing.T) {
+	for _, with := range []Role{RoleFounder, RoleHR1, RoleLegal} {
+		if Conflict([]string{string(RoleDPO), string(with)}) == "" || Conflict([]string{string(with), string(RoleDPO)}) == "" {
+			t.Errorf("a DPO can be %s", with)
+		}
+	}
+	for _, ok := range [][]string{{"dpo"}, {"dpo", "employee"}, {"founder", "legal", "hr_1"}, nil} {
+		if why := Conflict(ok); why != "" {
+			t.Errorf("%v: %s", ok, why)
+		}
+	}
+	// Read only: nothing that changes anything.
+	for _, p := range DefaultMatrix[RoleDPO] {
+		if !regexp.MustCompile(`\.view(_|\.|$)`).MatchString(string(p)) {
+			t.Errorf("a DPO holds %s", p)
+		}
 	}
 }

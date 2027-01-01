@@ -14,7 +14,6 @@ import (
 	"github.com/Angle-HR/server/internal/hiring/appjobs"
 	"github.com/Angle-HR/server/internal/hiring/ical"
 	"github.com/Angle-HR/server/pkg/formschema"
-	"github.com/Angle-HR/server/pkg/rbac"
 )
 
 // Limits of interviews.
@@ -499,7 +498,7 @@ func (s *Service) MySchedule(ctx context.Context, c Caller, from, to time.Time, 
 	if err != nil {
 		return nil, err
 	}
-	if !has(c, rbac.JobViewAll) && !has(c, rbac.JobViewAssigned) {
+	if !seesCandidates(c) {
 		return nil, forbidden("you cannot view interviews")
 	}
 	if from.IsZero() {

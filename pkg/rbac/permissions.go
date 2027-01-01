@@ -31,7 +31,25 @@ const (
 	FormEDIModuleEnable       Permission = "form.edi_module.enable"
 	FormHealthQuestionAdd     Permission = "form.health_question.add"
 	FormEDIViewAggregate      Permission = "form.edi.view_aggregate"
-	FormPrivacyNotice         Permission = "form.privacy_notice.generate"
+	// FormAdjustmentsViewNeeds reads what adjustments a candidate needs, on the holder's own jobs; with
+	// FormAdjustmentsViewNeedsAny, on every job they see. FormAdjustmentsViewHealth reads health answers, one candidate
+	// at a time and with a reason.
+	FormAdjustmentsViewNeeds    Permission = "form.adjustments.view_operational"
+	FormAdjustmentsViewNeedsAny Permission = "form.adjustments.view_operational_any"
+	FormAdjustmentsViewHealth   Permission = "form.adjustments.view_health"
+	// FormVettingViewOutcome reads whether a criminal records check is clear (no endpoint yet: nothing stores one);
+	// FormVettingViewReport reads what is behind it, one candidate at a time and with a reason.
+	FormVettingViewOutcome Permission = "form.vetting.view_outcome"
+	FormVettingViewReport  Permission = "form.vetting.view_report"
+	FormPrivacyNotice      Permission = "form.privacy_notice.generate"
+)
+
+// Candidate permissions. Which jobs they apply to follows job.view.all and job.view.assigned.
+const (
+	// ApplicationView opens candidates at all: a DPO sees every job, and no candidate through it.
+	ApplicationView Permission = "application.view"
+	// ApplicationStageChange lets the people a job trusts with decisions make them; without it nobody can.
+	ApplicationStageChange Permission = "application.stage.change"
 )
 
 // Member management and ownership permissions (7 Oct answers).
@@ -52,7 +70,7 @@ const (
 	FormEDIViewNamed  Permission = "form.edi.view_named"
 )
 
-// Role is one of the seven organization roles. A member can hold several.
+// Role is one of the nine organization roles. A member can hold several.
 type Role string
 
 // Organization roles.
@@ -60,11 +78,31 @@ const (
 	RoleFounder     Role = "founder"
 	RoleHR1         Role = "hr_1"
 	RoleHR2         Role = "hr_2"
+	RoleCoReviewer  Role = "co_reviewer"
 	RoleLineManager Role = "line_manager"
 	RolePayroll     Role = "payroll"
 	RoleEmployee    Role = "employee"
 	RoleLegal       Role = "legal"
+	RoleDPO         Role = "dpo"
 )
+
+// Conflict returns a role that cannot be held together with the others, and why, or "" when they all can. A DPO is
+// independent of whoever decides what happens to personal data, so never a Founder, HR 1 or Legal too.
+func Conflict(roles []string) string {
+	dpo, with := false, ""
+	for _, r := range roles {
+		switch Role(r) {
+		case RoleDPO:
+			dpo = true
+		case RoleFounder, RoleHR1, RoleLegal:
+			with = r
+		}
+	}
+	if dpo && with != "" {
+		return "a DPO cannot also be " + with
+	}
+	return ""
+}
 
 // Set is the resolved permissions of a caller, loaded once per request.
 type Set map[Permission]struct{}

@@ -104,6 +104,8 @@ type JobChange struct {
 	Now                                time.Time
 	// EmailHMAC is the candidate's reapply key: a rejection's block is lifted by the move, and put back by Undo.
 	EmailHMAC string
+	// DeclaredCategories are the special categories the new job declares. Answers of any other are erased.
+	DeclaredCategories []string
 }
 
 // UndoJob takes back the last move of an application. JobID is where it is now; MovedAt is the move's, so that a
@@ -255,8 +257,17 @@ func (s *Service) ChangeJob(ctx context.Context, c Caller, jobID, appID, toJobID
 	if err = movable(st); err != nil {
 		return err
 	}
+	declared, err := s.Jobs.JobDeclarations(ctx, c.OrgID, toJobID)
+	if err != nil {
+		return fmt.Errorf("applications: special categories of the new job: %w", err)
+	}
+	categories := make([]string, 0, len(declared))
+	for _, d := range declared {
+		categories = append(categories, d.Category)
+	}
 	return cs.ChangeJob(ctx, c.OrgID, JobChange{AppID: appID, FromJobID: jobID, ToJobID: toJobID, ActorID: c.UserID,
-		FromJob: from.Title, ToJob: to.Title, Now: s.now(), EmailHMAC: s.Hasher.Hash(c.OrgID, st.Email)})
+		FromJob: from.Title, ToJob: to.Title, Now: s.now(), EmailHMAC: s.Hasher.Hash(c.OrgID, st.Email),
+		DeclaredCategories: categories})
 }
 
 // UndoChangeJob takes back the last move of an application, asked of the job it is in now. It goes back to the stage

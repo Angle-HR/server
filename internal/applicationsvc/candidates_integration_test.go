@@ -119,8 +119,8 @@ func TestCandidatesIntegration(t *testing.T) {
 	apply(co2, foreign, "Priya Shah", "priya@x.test", "hired", "", "direct", 0)
 
 	svc := &applications.Service{People: &appstore.Store{DB: app, Region: "uk"}, Jobs: jobsource.NewRegional(app)}
-	all := applications.Caller{UserID: founder, OrgID: co, Perms: rbac.NewSet(rbac.JobViewAll)}
-	some := applications.Caller{UserID: recruiter, OrgID: co, Perms: rbac.NewSet(rbac.JobViewAssigned)}
+	all := applications.Caller{UserID: founder, OrgID: co, Perms: rbac.NewSet(rbac.ApplicationView, rbac.ApplicationStageChange, rbac.JobViewAll)}
+	some := applications.Caller{UserID: recruiter, OrgID: co, Perms: rbac.NewSet(rbac.ApplicationView, rbac.ApplicationStageChange, rbac.JobViewAssigned)}
 	get := func(c applications.Caller, q applications.CandidateQuery) *applications.CandidatePage {
 		t.Helper()
 		p, err := svc.ListCandidates(ctx, c, q)

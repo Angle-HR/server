@@ -51,6 +51,7 @@ application made against an older version must stay reviewable after the job was
 | `JobSummary` | local | code, title, company name, public id, retention months are all in the snapshot. |
 | `JobLabels` | local | code and title. |
 | `FrozenQuestions` | local | from `app_job_forms`. A version older than the model's first event for that job is not local. |
+| `JobDeclarations` | local | the `declarations` of the job row; a job with no row is read through the fallback. |
 | `ClosedJobs` | local | same clock as jobsource: `COALESCE(closed_at, closing_date + 1, now) + retention months` for `closed`/`expired`. |
 | `NoticeRecipient` | local (privacy contact from the newest event row), else org `GetCompanyContact` when `ORG_NOTICE=grpc`, else delegated | Counted fallback `notice_recipient:no_contact`. |
 | `JobAccess` | local | Reads `created_by` from the job row and the caller's role from `hiring.app_job_members`, fed by `hiring.job.members_changed.v1` (version wins). Rows written before events carried `created_by`, and jobs with no row, delegate to the fallback (counted `job_access:no_creator`/`no_job`) until the next job event. |

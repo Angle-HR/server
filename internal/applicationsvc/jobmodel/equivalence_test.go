@@ -242,6 +242,9 @@ func TestModelEqualsJobsource(t *testing.T) {
 		ws, ea := want.JobSummary(ctx, org, id)
 		gs, eb := got.JobSummary(ctx, org, id)
 		same("JobSummary "+pub, ws, gs, ea, eb)
+		wd, ea := want.JobDeclarations(ctx, org, id)
+		gd, eb := got.JobDeclarations(ctx, org, id)
+		same("JobDeclarations "+pub, wd, gd, ea, eb)
 		labelIDs = append(labelIDs, id)
 	}
 	// Another company's id is not visible through either.

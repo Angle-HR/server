@@ -153,7 +153,7 @@ func wantCode(t *testing.T, err error, want codes.Code) {
 
 func TestListApplicationsReadsCallerFromMetadata(t *testing.T) {
 	c, ctx := start(t, &fakeStore{}, fakeLookup{})
-	res, err := c.ListApplications(ctx(caller(rbac.JobViewAll)), &applicationsv1.ListApplicationsRequest{
+	res, err := c.ListApplications(ctx(caller(rbac.ApplicationView, rbac.ApplicationStageChange, rbac.JobViewAll)), &applicationsv1.ListApplicationsRequest{
 		JobId: tJob, Statuses: []applicationsv1.ApplicationStatus{applicationsv1.ApplicationStatus_APPLICATION_STATUS_RECEIVED}, PageSize: 5,
 	})
 	if err != nil {
@@ -173,21 +173,21 @@ func TestListApplicationsNeedsPermissionAndCallContext(t *testing.T) {
 	c, ctx := start(t, &fakeStore{}, fakeLookup{})
 	req := &applicationsv1.ListApplicationsRequest{JobId: tJob}
 	// caller without job.view_all and not the creator or team member
-	other := caller(rbac.JobViewAssigned)
+	other := caller(rbac.ApplicationView, rbac.ApplicationStageChange, rbac.JobViewAssigned)
 	other.UserId = "66666666-6666-4666-8666-666666666666"
 	_, err := c.ListApplications(ctx(other), req)
 	wantCode(t, err, codes.NotFound) // invisible jobs look missing, as over HTTP
 	_, err = c.ListApplications(context.Background(), req)
 	wantCode(t, err, codes.Unauthenticated)
-	noCompany := caller(rbac.JobViewAll)
+	noCompany := caller(rbac.ApplicationView, rbac.ApplicationStageChange, rbac.JobViewAll)
 	noCompany.CompanyId = ""
 	_, err = c.ListApplications(ctx(noCompany), req)
 	wantCode(t, err, codes.InvalidArgument)
-	global := caller(rbac.JobViewAll)
+	global := caller(rbac.ApplicationView, rbac.ApplicationStageChange, rbac.JobViewAll)
 	global.Region = "global"
 	_, err = c.ListApplications(ctx(global), req)
 	wantCode(t, err, codes.InvalidArgument)
-	_, err = c.ListApplications(ctx(caller(rbac.JobViewAll)), &applicationsv1.ListApplicationsRequest{
+	_, err = c.ListApplications(ctx(caller(rbac.ApplicationView, rbac.ApplicationStageChange, rbac.JobViewAll)), &applicationsv1.ListApplicationsRequest{
 		JobId: tJob, Statuses: []applicationsv1.ApplicationStatus{applicationsv1.ApplicationStatus_APPLICATION_STATUS_UNSPECIFIED}})
 	wantCode(t, err, codes.InvalidArgument)
 }
@@ -195,7 +195,7 @@ func TestListApplicationsNeedsPermissionAndCallContext(t *testing.T) {
 func TestGetApplicationAndChangeStatus(t *testing.T) {
 	st := &fakeStore{}
 	c, ctx := start(t, st, fakeLookup{})
-	cc := caller(rbac.JobViewAll, rbac.JobManageAny)
+	cc := caller(rbac.ApplicationView, rbac.ApplicationStageChange, rbac.JobViewAll, rbac.JobManageAny)
 	got, err := c.GetApplication(ctx(cc), &applicationsv1.GetApplicationRequest{ApplicationId: tApp})
 	if err != nil || got.Application.Id != tApp || got.Application.JobId != tJob || !strings.Contains(got.AnswersJson, "q1") {
 		t.Fatalf("%v %+v", err, got)
@@ -220,14 +220,14 @@ func TestGetApplicationAndChangeStatus(t *testing.T) {
 
 func TestUnknownApplicationIsNotFound(t *testing.T) {
 	c, ctx := start(t, &fakeStore{}, fakeLookup{jobErr: appstore.ErrNotFound})
-	_, err := c.GetApplication(ctx(caller(rbac.JobViewAll)), &applicationsv1.GetApplicationRequest{ApplicationId: tApp})
+	_, err := c.GetApplication(ctx(caller(rbac.ApplicationView, rbac.ApplicationStageChange, rbac.JobViewAll)), &applicationsv1.GetApplicationRequest{ApplicationId: tApp})
 	wantCode(t, err, codes.NotFound)
 }
 
 func TestSettings(t *testing.T) {
 	st := &fakeStore{}
 	c, ctx := start(t, st, fakeLookup{})
-	cc := caller(rbac.JobRetentionSet, rbac.JobViewAll)
+	cc := caller(rbac.ApplicationView, rbac.JobRetentionSet, rbac.JobViewAll)
 	got, err := c.GetSettings(ctx(cc), &applicationsv1.GetSettingsRequest{})
 	if err != nil || !got.SendStatusEmails || got.ReapplyBlockMonths != 0 {
 		t.Fatalf("%v %+v", err, got)
@@ -240,7 +240,7 @@ func TestSettings(t *testing.T) {
 	six := int32(6) // no hasher on this service: cannot turn the block on
 	_, err = c.UpdateSettings(ctx(cc), &applicationsv1.UpdateSettingsRequest{ReapplyBlockMonths: &six})
 	wantCode(t, err, codes.InvalidArgument)
-	_, err = c.UpdateSettings(ctx(caller(rbac.JobViewAll)), &applicationsv1.UpdateSettingsRequest{SendStatusEmails: &off})
+	_, err = c.UpdateSettings(ctx(caller(rbac.ApplicationView, rbac.ApplicationStageChange, rbac.JobViewAll)), &applicationsv1.UpdateSettingsRequest{SendStatusEmails: &off})
 	wantCode(t, err, codes.PermissionDenied)
 }
 
@@ -297,7 +297,7 @@ func TestJobSourceFactory(t *testing.T) {
 type fakeCallers struct{}
 
 func (fakeCallers) ResolveCaller(_ context.Context, userID string, _ region.Region) (applications.Caller, error) {
-	return applications.Caller{UserID: userID, OrgID: tCompany, Perms: rbac.NewSet(rbac.JobViewAll)}, nil
+	return applications.Caller{UserID: userID, OrgID: tCompany, Perms: rbac.NewSet(rbac.ApplicationView, rbac.ApplicationStageChange, rbac.JobViewAll)}, nil
 }
 
 func newTestRouter(ready func(context.Context) error) http.Handler {

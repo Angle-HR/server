@@ -15,6 +15,7 @@ import (
 
 	"github.com/Angle-HR/server/internal/orgevents"
 	"github.com/Angle-HR/server/internal/region"
+	"github.com/Angle-HR/server/pkg/rbac"
 )
 
 // DB is the part of a pgx pool the store needs.
@@ -338,7 +339,7 @@ WHERE o.deleted_at IS NULL AND ($1 = '' OR o.id > $1::uuid) ORDER BY o.id LIMIT 
 }
 
 // validRoles are the roles organization_member_roles accepts.
-var validRoles = map[string]bool{"founder": true, "hr_1": true, "hr_2": true, "line_manager": true, "payroll": true, "employee": true, "legal": true}
+var validRoles = map[string]bool{"founder": true, "hr_1": true, "hr_2": true, "co_reviewer": true, "line_manager": true, "payroll": true, "employee": true, "legal": true, "dpo": true}
 
 // AddMember adds a user to the company with the given roles (employee when none). Adding an existing member is a
 // no-op that returns the existing member id. INTERIM write path: org invites are still accepted by the identity
@@ -410,6 +411,21 @@ WHERE organization_id = $1::uuid AND user_id = $2::uuid`, companyID, userID).Sca
 }
 
 func setRoles(ctx context.Context, tx pgx.Tx, memberID string, roles []string) error {
+	if contains(roles, string(rbac.RoleDPO)) {
+		// The owner is the founder, with or without a row that says so.
+		var owner bool
+		if err := tx.QueryRow(ctx, `SELECT o.owner_user_id = m.user_id FROM accounts.organization_members m
+JOIN accounts.organizations o ON o.id = m.organization_id WHERE m.id = $1::uuid`, memberID).Scan(&owner); err != nil {
+			return fmt.Errorf("orgstore: owner: %w", err)
+		}
+		held := append([]string{}, roles...)
+		if owner {
+			held = append(held, string(rbac.RoleFounder))
+		}
+		if why := rbac.Conflict(held); why != "" {
+			return fmt.Errorf("%w: %s", ErrInvalid, why)
+		}
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM accounts.organization_member_roles WHERE member_id = $1::uuid`, memberID); err != nil {
 		return fmt.Errorf("orgstore: clear roles: %w", err)
 	}

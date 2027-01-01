@@ -57,6 +57,10 @@ func (f *fakeFallback) FrozenQuestions(context.Context, string, string, int) ([]
 	f.calls = append(f.calls, "FrozenQuestions")
 	return nil, apperror.ErrNotFound
 }
+func (f *fakeFallback) JobDeclarations(context.Context, string, string) ([]formschema.Declaration, error) {
+	f.calls = append(f.calls, "JobDeclarations")
+	return []formschema.Declaration{{Category: "criminal_records"}}, nil
+}
 func (f *fakeFallback) ClosedJobs(context.Context, string, time.Time) ([]appjobs.ClosedJob, error) {
 	f.calls = append(f.calls, "ClosedJobs")
 	return f.closed, nil
@@ -280,6 +284,14 @@ func TestModel_OtherMethods(t *testing.T) {
 	}
 	if _, err := r.JobSummary(ctx, tCompany, "44444444-4444-4444-8444-444444444444"); !errors.Is(err, apperror.ErrNotFound) {
 		t.Fatalf("unknown job summary: %v", err)
+	}
+
+	decls, err := r.JobDeclarations(ctx, tCompany, tJob)
+	if err != nil || len(decls) != 1 || decls[0].Category != "health" {
+		t.Fatalf("declarations: %+v %v", decls, err)
+	}
+	if _, err := r.JobDeclarations(ctx, tCompany, "44444444-4444-4444-8444-444444444444"); !errors.Is(err, apperror.ErrNotFound) {
+		t.Fatalf("declarations of an unknown job: %v", err)
 	}
 
 	labels, err := r.JobLabels(ctx, tCompany, []string{tJob, "44444444-4444-4444-8444-444444444444"})
